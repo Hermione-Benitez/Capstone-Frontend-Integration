@@ -224,9 +224,9 @@ export default function LoginPage() {
             let suffix = data.suffix || '';
             let fullName = data.fullName || data.userName || '';
 
-            // If contact or name fields are missing from direct login response, query full profile via /api/Auth/me
+            // Only probe /api/Auth/me during onboarding (isPasswordChanged === false) when profile fields are missing
             const authToken = data.accessToken || data.token;
-            if ((!contact || !firstName || !lastName) && authToken) {
+            if (data.isPasswordChanged === false && (!contact || !firstName || !lastName) && authToken) {
               try {
                 const meRes = await fetch(`${candidate}/api/Auth/me`, {
                   signal: abortController.signal,
@@ -248,58 +248,6 @@ export default function LoginPage() {
                 }
               } catch (e) {
                 console.warn('Could not probe /api/Auth/me for STARS user:', e);
-              }
-            }
-
-            // Fallback: Query by employee number if contact is still missing
-            if ((!contact || !firstName || !lastName) && authToken) {
-              try {
-                const userRes = await fetch(`${candidate}/api/User/employee-number/${encodeURIComponent(cleanId)}`, {
-                  signal: abortController.signal,
-                  headers: {
-                    Authorization: `Bearer ${authToken}`,
-                  },
-                });
-                if (userRes.ok) {
-                  const userRaw = await userRes.json();
-                  const userData = userRaw?.data || userRaw;
-                  if (userData) {
-                    contact = contact || extractContactNumber(userData);
-                    firstName = firstName || userData.firstName || '';
-                    middleName = middleName || userData.middleName || '';
-                    lastName = lastName || userData.lastName || '';
-                    suffix = suffix || userData.suffix || '';
-                    fullName = fullName || userData.fullName || '';
-                  }
-                }
-              } catch (e) {
-                console.warn('Could not probe /api/User/employee-number for STARS user:', e);
-              }
-            }
-
-            // Fallback: Query onboarding-status
-            if (!contact || !firstName || !lastName) {
-              try {
-                const statusRes = await fetch(`${candidate}/api/Auth/onboarding-status/${encodeURIComponent(cleanId)}`, {
-                  signal: abortController.signal,
-                  headers: {
-                    ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
-                  },
-                });
-                if (statusRes.ok) {
-                  const statusRaw = await statusRes.json();
-                  const statusData = statusRaw?.data || statusRaw;
-                  if (statusData) {
-                    contact = contact || extractContactNumber(statusData);
-                    firstName = firstName || statusData.firstName || '';
-                    middleName = middleName || statusData.middleName || '';
-                    lastName = lastName || statusData.lastName || '';
-                    suffix = suffix || statusData.suffix || '';
-                    fullName = fullName || statusData.fullName || statusData.name || '';
-                  }
-                }
-              } catch (e) {
-                console.warn('Could not probe onboarding status for STARS:', e);
               }
             }
 
@@ -325,12 +273,26 @@ export default function LoginPage() {
               },
             };
 
-            // Companion Authentication: Authenticate with DMS if access is authorized
-            if (allowedList.includes('DMS')) {
+            const COMPANION_AUTH_TIMEOUT_MS = 4000;
+
+            const fetchWithTimeout = async (url: string, init: RequestInit): Promise<Response> => {
+              const timeoutController = new AbortController();
+              const onParentAbort = () => timeoutController.abort();
+              abortController.signal.addEventListener('abort', onParentAbort, { once: true });
+              const timer = setTimeout(() => timeoutController.abort(), COMPANION_AUTH_TIMEOUT_MS);
+              try {
+                return await fetch(url, { ...init, signal: timeoutController.signal });
+              } finally {
+                clearTimeout(timer);
+                abortController.signal.removeEventListener('abort', onParentAbort);
+              }
+            };
+
+            const authenticateCompanionDms = async () => {
               const dmsCandidates = getBackendCandidates('dms');
               for (const candidate of dmsCandidates) {
                 try {
-                  const dmsRes = await fetch(`${candidate}/api/auth/login`, {
+                  const dmsRes = await fetchWithTimeout(`${candidate}/api/auth/login`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
@@ -339,7 +301,6 @@ export default function LoginPage() {
                       identifier: cleanId,
                       password,
                     }),
-                    signal: abortController.signal,
                   });
                   const rawDms = await dmsRes.json().catch(() => null);
                   let dmsToken = rawDms?.token;
@@ -348,11 +309,10 @@ export default function LoginPage() {
 
                   if (!dmsToken && (data.accessToken || data.token)) {
                     try {
-                      const ssoRes = await fetch(`${candidate}/api/auth/sso-exchange`, {
+                      const ssoRes = await fetchWithTimeout(`${candidate}/api/auth/sso-exchange`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ token: data.accessToken || data.token }),
-                        signal: abortController.signal,
                       });
                       const ssoData = await ssoRes.json().catch(() => null);
                       if (ssoData?.token) {
@@ -370,25 +330,24 @@ export default function LoginPage() {
                     if (claims) {
                       dmsRole = dmsRole || claims['http://schemas.microsoft.com/ws/2008/06/identity/claims/role'] || claims.role;
                     }
-                    systemTokens.dms = {
+                    return {
                       token: dmsToken,
                       refreshToken: dmsRefreshToken,
                       role: dmsRole,
                     };
-                    break;
                   }
                 } catch (dmsErr) {
                   console.warn('Could not authenticate simultaneously with DMS:', dmsErr);
                 }
               }
-            }
+              return null;
+            };
 
-            // Companion Authentication: Authenticate with FOMS if access is authorized
-            if (allowedList.includes('FOMS')) {
+            const authenticateCompanionFoms = async () => {
               const fomsCandidates = getBackendCandidates('foms');
               for (const candidate of fomsCandidates) {
                 try {
-                  const fomsRes = await fetch(`${candidate}/api/auth/login`, {
+                  const fomsRes = await fetchWithTimeout(`${candidate}/api/auth/login`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
@@ -398,7 +357,6 @@ export default function LoginPage() {
                       identifier: cleanId,
                       password,
                     }),
-                    signal: abortController.signal,
                   });
                   const rawFoms = await fomsRes.json().catch(() => null);
                   const fomsData = rawFoms?.data || rawFoms;
@@ -408,11 +366,10 @@ export default function LoginPage() {
 
                   if (!fToken && (data.accessToken || data.token)) {
                     try {
-                      const ssoRes = await fetch(`${candidate}/api/auth/sso-exchange`, {
+                      const ssoRes = await fetchWithTimeout(`${candidate}/api/auth/sso-exchange`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ token: data.accessToken || data.token }),
-                        signal: abortController.signal,
                       });
                       const ssoData = await ssoRes.json().catch(() => null);
                       const unwrapped = ssoData?.data || ssoData;
@@ -427,17 +384,37 @@ export default function LoginPage() {
                   }
 
                   if (fToken) {
-                    systemTokens.foms = {
+                    return {
                       token: fToken,
                       refreshToken: fRefreshToken,
                       role: fRole,
                     };
-                    break;
                   }
                 } catch (fomsErr) {
                   console.warn('Could not authenticate simultaneously with FOMS:', fomsErr);
                 }
               }
+              return null;
+            };
+
+            // Companion Authentication: Execute authorized DMS/FOMS auth concurrently with bounded timeout
+            const companionTasks: Array<Promise<void>> = [];
+            if (allowedList.includes('DMS')) {
+              companionTasks.push(
+                authenticateCompanionDms().then((res) => {
+                  if (res) systemTokens.dms = res;
+                })
+              );
+            }
+            if (allowedList.includes('FOMS')) {
+              companionTasks.push(
+                authenticateCompanionFoms().then((res) => {
+                  if (res) systemTokens.foms = res;
+                })
+              );
+            }
+            if (companionTasks.length > 0) {
+              await Promise.allSettled(companionTasks);
             }
 
             sessionPayload = {
