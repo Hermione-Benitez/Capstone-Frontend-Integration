@@ -560,8 +560,12 @@
 .login-page--hero .login-page-main.login-hero {
   display: flex;
   align-items: stretch;
-  justify-content: stretch;
+  justify-content: flex-start;
+  width: 100%;
+  max-width: none;
+  margin: 0;
   padding: 0;
+  height: calc(100vh - 64px);
   min-height: calc(100vh - 64px);
   overflow: hidden;
 }
@@ -575,7 +579,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: clamp(20px, 4vh, 48px) clamp(28px, 4vw, 64px) clamp(56px, 10vh, 96px);
+  padding: clamp(32px, 5vh, 64px) clamp(28px, 4vw, 64px) clamp(48px, 7vh, 84px);
   overflow: hidden;
   background:
     radial-gradient(ellipse 80% 60% at 0% 0%, var(--s2, #F0F4FF) 0%, transparent 70%),
@@ -596,21 +600,23 @@
 /* Dashed flight path + plane */
 .login-hero-flightpath {
   position: absolute;
-  top: clamp(18px, 5vh, 48px);
-  left: 10%;
-  width: min(62%, 400px);
+  top: clamp(10px, 2vh, 22px);
+  left: 8%;
+  width: min(58%, 360px);
   height: auto;
   color: var(--navy, #1B254B);
-  opacity: 0.22;
+  opacity: 0.2;
   pointer-events: none;
 }
 
 .login-hero-plane {
   position: absolute;
-  top: clamp(16px, 4.2vh, 42px);
-  left: calc(10% + min(62%, 400px) - 22px);
+  top: clamp(8px, 1.8vh, 18px);
+  left: calc(8% + min(58%, 360px) - 18px);
+  width: 26px;
+  height: 26px;
   color: var(--navy, #1B254B);
-  opacity: 0.75;
+  opacity: 0.55;
   transform: rotate(-12deg);
   pointer-events: none;
 }
@@ -650,9 +656,10 @@
   margin-bottom: clamp(16px, 2.6vh, 24px);
 }
 
-.login-page--hero .login-hero-title {
+.login-page--hero .login-hero-title,
+.login-page--hero .card-title {
   font-family: var(--fh, 'Montserrat', sans-serif);
-  font-size: clamp(1.9rem, 2.6vw, 2.35rem);
+  font-size: clamp(1.75rem, 2.4vw, 2.25rem);
   font-weight: 800;
   color: var(--sidebar-bg, #0B1437);
   letter-spacing: -0.03em;
@@ -763,7 +770,8 @@
 }
 
 /* Primary button — Speedex navy */
-.login-page--hero .login-hero-submit {
+.login-page--hero .login-hero-submit,
+.login-page--hero .submit-btn {
   margin-top: 0;
   padding: 13px 18px;
   border-radius: var(--r-sm, 8px);
@@ -773,16 +781,19 @@
   box-shadow: 0 8px 20px -6px rgba(27, 37, 75, 0.45);
 }
 
-.login-page--hero .login-hero-submit:hover:not(:disabled) {
+.login-page--hero .login-hero-submit:hover:not(:disabled),
+.login-page--hero .submit-btn:hover:not(:disabled) {
   background: var(--navy-hover, #232E5C);
   box-shadow: 0 12px 24px -8px rgba(27, 37, 75, 0.55);
 }
 
-.login-page--hero .login-hero-submit svg:last-child {
+.login-page--hero .login-hero-submit svg:last-child,
+.login-page--hero .submit-btn svg:last-child {
   transition: transform var(--mt-std, 200ms) var(--ease-std, ease);
 }
 
-.login-page--hero .login-hero-submit:hover:not(:disabled) svg:last-child {
+.login-page--hero .login-hero-submit:hover:not(:disabled) svg:last-child,
+.login-page--hero .submit-btn:hover:not(:disabled) svg:last-child {
   transform: translateX(3px);
 }
 
@@ -874,6 +885,7 @@
 /* ── RESPONSIVE DESIGN ── */
 @media (max-width: 860px) {
   .login-page--hero .login-page-main.login-hero {
+    height: auto;
     overflow: visible;
   }
   .login-hero-form-panel {
