@@ -186,4 +186,46 @@ describe('Capstone-Frontend-Integration Regression Tests', () => {
       assert.equal(normalizePhMobile('+639171234567'), '+639171234567');
     });
   });
+
+  describe('Pre-Warm Routing & Deferred Companion Pre-Warm (FE-3 & FE-4)', () => {
+    it('routes stars prewarm to /api/health/live and dms/foms to /api/health via same-origin proxy in browser', () => {
+      const lbPath = path.resolve(process.cwd(), 'src/utils/loadBalancer.ts');
+      const lbSource = fs.readFileSync(lbPath, 'utf-8');
+      assert.ok(lbSource.includes("key === 'stars' ? '/api/health/live' : '/api/health'"), 'STARS should use /api/health/live while DMS/FOMS use /api/health');
+      assert.ok(lbSource.includes('`/api/${key}${healthPath}`'), 'Browser prewarm should target same-origin proxy /api/${key}${healthPath}');
+    });
+
+    it('pre-warms stars immediately on mount and defers dms/foms by 1500ms with cleanup', () => {
+      const loginPath = path.resolve(process.cwd(), 'src/pages/LoginPage.tsx');
+      const loginSource = fs.readFileSync(loginPath, 'utf-8');
+      assert.ok(loginSource.includes("prewarmBackend('stars')"), 'Should pre-warm stars immediately');
+      assert.ok(loginSource.includes('setTimeout') && loginSource.includes('1500'), 'Should defer companion pre-warm by 1500ms');
+      assert.ok(loginSource.includes('clearTimeout'), 'Should clean up companion pre-warm timer on unmount');
+    });
+  });
+
+  describe('Parallel Bounded Companion Auth & Onboarding-Only Profile Fallback (FE-1 & FE-2)', () => {
+    it('executes DMS and FOMS companion auth concurrently via Promise.allSettled with 4000ms bounded timeout', () => {
+      const loginPath = path.resolve(process.cwd(), 'src/pages/LoginPage.tsx');
+      const loginSource = fs.readFileSync(loginPath, 'utf-8');
+      assert.ok(loginSource.includes('COMPANION_AUTH_TIMEOUT_MS = 4000'), 'Should define 4000ms companion auth timeout');
+      assert.ok(loginSource.includes('authenticateCompanionDms'), 'Should extract authenticateCompanionDms helper');
+      assert.ok(loginSource.includes('authenticateCompanionFoms'), 'Should extract authenticateCompanionFoms helper');
+      assert.ok(loginSource.includes('Promise.allSettled(companionTasks)'), 'Should run companion auth concurrently via Promise.allSettled');
+    });
+
+    it('gates /api/Auth/me probe to onboarding only and removes redundant employee-number and onboarding-status calls', () => {
+      const loginPath = path.resolve(process.cwd(), 'src/pages/LoginPage.tsx');
+      const loginSource = fs.readFileSync(loginPath, 'utf-8');
+      assert.ok(loginSource.includes('data.isPasswordChanged === false && (!contact || !firstName || !lastName)'), 'Should gate /api/Auth/me probe to onboarding only');
+      assert.equal(loginSource.includes('/api/User/employee-number/'), false, 'Should not call redundant /api/User/employee-number/ on login hot path');
+      assert.equal(loginSource.includes('/api/Auth/onboarding-status/'), false, 'Should not call redundant /api/Auth/onboarding-status/ on login hot path');
+    });
+
+    it('preserves terminal deactivated/locked STARS account guard', () => {
+      const loginPath = path.resolve(process.cwd(), 'src/pages/LoginPage.tsx');
+      const loginSource = fs.readFileSync(loginPath, 'utf-8');
+      assert.ok(loginSource.includes('isTerminalAccountState'), 'Should preserve terminal account state guard');
+    });
+  });
 });
