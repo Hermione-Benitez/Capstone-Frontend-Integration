@@ -186,4 +186,21 @@ describe('Capstone-Frontend-Integration Regression Tests', () => {
       assert.equal(normalizePhMobile('+639171234567'), '+639171234567');
     });
   });
+
+  describe('Pre-Warm Routing & Deferred Companion Pre-Warm (FE-3 & FE-4)', () => {
+    it('routes stars prewarm to /api/health/live and dms/foms to /api/health via same-origin proxy in browser', () => {
+      const lbPath = path.resolve(process.cwd(), 'src/utils/loadBalancer.ts');
+      const lbSource = fs.readFileSync(lbPath, 'utf-8');
+      assert.ok(lbSource.includes("key === 'stars' ? '/api/health/live' : '/api/health'"), 'STARS should use /api/health/live while DMS/FOMS use /api/health');
+      assert.ok(lbSource.includes('`/api/${key}${healthPath}`'), 'Browser prewarm should target same-origin proxy /api/${key}${healthPath}');
+    });
+
+    it('pre-warms stars immediately on mount and defers dms/foms by 1500ms with cleanup', () => {
+      const loginPath = path.resolve(process.cwd(), 'src/pages/LoginPage.tsx');
+      const loginSource = fs.readFileSync(loginPath, 'utf-8');
+      assert.ok(loginSource.includes("prewarmBackend('stars')"), 'Should pre-warm stars immediately');
+      assert.ok(loginSource.includes('setTimeout') && loginSource.includes('1500'), 'Should defer companion pre-warm by 1500ms');
+      assert.ok(loginSource.includes('clearTimeout'), 'Should clean up companion pre-warm timer on unmount');
+    });
+  });
 });

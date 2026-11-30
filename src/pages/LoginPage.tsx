@@ -74,11 +74,15 @@ export default function LoginPage() {
   // In-flight request controller to cancel duplicate requests on re-submit
   const abortControllerRef = useRef<AbortController | null>(null);
 
-  // Trigger silent Azure App Service pre-warming for backends on mount
+  // Trigger silent Azure App Service pre-warming for backends on mount.
+  // Pre-warm STARS immediately; defer companion systems (DMS/FOMS) by 1500ms to avoid saturating connection pools.
   useEffect(() => {
     prewarmBackend('stars');
-    prewarmBackend('dms');
-    prewarmBackend('foms');
+    const companionTimer = setTimeout(() => {
+      prewarmBackend('dms');
+      prewarmBackend('foms');
+    }, 1500);
+    return () => clearTimeout(companionTimer);
   }, []);
 
   // Handle Single Logout (SLO) interception from query params
