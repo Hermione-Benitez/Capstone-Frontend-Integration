@@ -547,8 +547,346 @@
   user-select: none;
 }
 
+/* ================================================================
+   LOGIN HERO — Full-bleed split layout (Login page only)
+   Scoped under .login-page--hero so Onboarding / Forgot Password,
+   which share the base classes above, remain untouched.
+   Uses Speedex OneUI tokens from global.css.
+   ================================================================ */
+.login-page--hero {
+  background: var(--s0, #FFFFFF);
+}
+
+.login-page--hero .login-page-main.login-hero {
+  display: flex;
+  align-items: stretch;
+  justify-content: stretch;
+  padding: 0;
+  min-height: calc(100vh - 64px);
+  overflow: hidden;
+}
+
+/* ── LEFT: FORM PANEL ── */
+.login-hero-form-panel {
+  position: relative;
+  flex: 0 0 46%;
+  max-width: 640px;
+  min-width: 460px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(20px, 4vh, 48px) clamp(28px, 4vw, 64px) clamp(56px, 10vh, 96px);
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse 80% 60% at 0% 0%, var(--s2, #F0F4FF) 0%, transparent 70%),
+    linear-gradient(180deg, var(--s1, #F7F9FF) 0%, var(--s0, #FFFFFF) 55%, var(--s2, #F0F4FF) 100%);
+}
+
+/* Faint dotted world-map texture */
+.login-hero-worldmap {
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(rgba(27, 37, 75, 0.09) 1.2px, transparent 1.4px);
+  background-size: 14px 14px;
+  -webkit-mask-image: radial-gradient(ellipse 55% 45% at 22% 38%, #000 0%, rgba(0, 0, 0, 0.55) 45%, transparent 75%);
+  mask-image: radial-gradient(ellipse 55% 45% at 22% 38%, #000 0%, rgba(0, 0, 0, 0.55) 45%, transparent 75%);
+  pointer-events: none;
+}
+
+/* Dashed flight path + plane */
+.login-hero-flightpath {
+  position: absolute;
+  top: clamp(18px, 5vh, 48px);
+  left: 10%;
+  width: min(62%, 400px);
+  height: auto;
+  color: var(--navy, #1B254B);
+  opacity: 0.22;
+  pointer-events: none;
+}
+
+.login-hero-plane {
+  position: absolute;
+  top: clamp(16px, 4.2vh, 42px);
+  left: calc(10% + min(62%, 400px) - 22px);
+  color: var(--navy, #1B254B);
+  opacity: 0.75;
+  transform: rotate(-12deg);
+  pointer-events: none;
+}
+
+/* Bottom wave swoosh */
+.login-hero-wave {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  height: clamp(70px, 14vh, 130px);
+  pointer-events: none;
+}
+
+.login-hero-wave .wave-back {
+  fill: var(--teal-bg, rgba(0, 169, 157, 0.08));
+}
+
+.login-hero-wave .wave-front {
+  fill: var(--navy, #1B254B);
+  opacity: 0.92;
+}
+
+/* Form column */
+.login-page--hero .login-card-form.login-hero-form {
+  position: relative;
+  z-index: 3;
+  flex: 0 1 auto;
+  width: 100%;
+  max-width: 400px;
+  padding: 0;
+  background: transparent;
+}
+
+.login-page--hero .card-header {
+  margin-bottom: clamp(16px, 2.6vh, 24px);
+}
+
+.login-page--hero .login-hero-title {
+  font-family: var(--fh, 'Montserrat', sans-serif);
+  font-size: clamp(1.9rem, 2.6vw, 2.35rem);
+  font-weight: 800;
+  color: var(--sidebar-bg, #0B1437);
+  letter-spacing: -0.03em;
+  margin-bottom: 8px;
+}
+
+.login-hero-title-accent {
+  color: var(--teal, #00A99D);
+}
+
+.login-page--hero .login-hero-subtitle {
+  max-width: 360px;
+  font-size: 0.88rem;
+  color: var(--tt, #6B7280);
+}
+
+.login-page--hero .login-hero-subtitle strong {
+  color: var(--tp, #0F172A);
+  font-weight: 700;
+}
+
+/* Fields */
+.login-page--hero .field-group {
+  margin-bottom: 14px;
+}
+
+.login-page--hero .field-label {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--tp, #0F172A);
+  margin-bottom: 6px;
+}
+
+.login-req-star {
+  color: var(--err, #DC2626);
+}
+
+.login-page--hero .field-wrapper {
+  background: var(--s0, #FFFFFF);
+  border: 1.5px solid var(--border, #E2E8F0);
+  border-radius: var(--r-sm, 8px);
+  box-shadow: var(--sh1, 0 1px 3px rgba(15, 23, 42, 0.04));
+  transition: border-color var(--mt-std, 200ms) var(--ease-std, ease),
+              box-shadow var(--mt-std, 200ms) var(--ease-std, ease);
+}
+
+.login-page--hero .field-wrapper:hover {
+  border-color: var(--border-h, #CBD5E1);
+}
+
+.login-page--hero .field-wrapper:focus-within {
+  border-color: var(--teal, #00A99D);
+  box-shadow: 0 0 0 3px var(--teal-ring, rgba(0, 169, 157, 0.18));
+}
+
+.login-page--hero .field-icon {
+  left: 14px;
+  color: var(--tm, #9CA3AF);
+}
+
+.login-page--hero .field-wrapper:focus-within .field-icon {
+  color: var(--teal, #00A99D);
+}
+
+.login-page--hero .field-input {
+  padding: 11px 42px 11px 42px;
+  font-size: 0.9rem;
+  color: var(--tp, #0F172A);
+}
+
+.login-page--hero .field-input::placeholder {
+  color: var(--tm, #9CA3AF);
+}
+
+.login-page--hero .toggle-pw {
+  right: 10px;
+  color: var(--tm, #9CA3AF);
+}
+
+.login-page--hero .toggle-pw:hover {
+  color: var(--ts, #374151);
+}
+
+/* Options row */
+.login-page--hero .login-form-options {
+  margin: 2px 0 18px;
+}
+
+.login-page--hero .remember-me-label {
+  color: var(--ts, #374151);
+  font-size: 0.84rem;
+}
+
+.login-page--hero .remember-me-checkbox {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--navy, #1B254B);
+}
+
+.login-page--hero .forgot-password-link {
+  color: var(--navy, #1B254B);
+  font-size: 0.84rem;
+  font-weight: 700;
+}
+
+.login-page--hero .forgot-password-link:hover {
+  color: var(--teal-dark, #007A72);
+}
+
+/* Primary button — Speedex navy */
+.login-page--hero .login-hero-submit {
+  margin-top: 0;
+  padding: 13px 18px;
+  border-radius: var(--r-sm, 8px);
+  background: var(--navy, #1B254B);
+  font-size: 0.95rem;
+  font-weight: 700;
+  box-shadow: 0 8px 20px -6px rgba(27, 37, 75, 0.45);
+}
+
+.login-page--hero .login-hero-submit:hover:not(:disabled) {
+  background: var(--navy-hover, #232E5C);
+  box-shadow: 0 12px 24px -8px rgba(27, 37, 75, 0.55);
+}
+
+.login-page--hero .login-hero-submit svg:last-child {
+  transition: transform var(--mt-std, 200ms) var(--ease-std, ease);
+}
+
+.login-page--hero .login-hero-submit:hover:not(:disabled) svg:last-child {
+  transform: translateX(3px);
+}
+
+/* Legal notice with side rules */
+.login-legal-divider {
+  margin: 20px 0 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--border, #E2E8F0) 15%, var(--border, #E2E8F0) 85%, transparent);
+}
+
+.login-page--hero .login-legal-notice {
+  margin-top: 12px;
+  font-size: 0.78rem;
+  color: var(--tt, #6B7280);
+}
+
+.login-page--hero .legal-notice-btn {
+  font-size: 0.78rem;
+  color: var(--navy, #1B254B);
+  font-weight: 700;
+}
+
+.login-page--hero .legal-notice-btn:hover {
+  color: var(--teal-dark, #007A72);
+}
+
+.login-page--hero .login-footer {
+  margin-top: 14px;
+  padding-top: 0;
+  border-top: none;
+}
+
+.login-page--hero .login-footer-copy {
+  font-size: 0.74rem;
+  color: var(--tm, #9CA3AF);
+}
+
+.login-page--hero .login-footer-company {
+  color: var(--tt, #6B7280);
+}
+
+/* ── RIGHT: ILLUSTRATION ── */
+.login-page--hero .login-card-visual.login-hero-visual {
+  flex: 1 1 auto;
+  position: relative;
+  margin-left: -4%;
+  background: var(--sidebar-bg, #0B1437);
+  /* Large convex curve on the left edge, like the reference */
+  clip-path: ellipse(100% 92% at 100% 50%);
+  z-index: 2;
+}
+
+.login-page--hero .login-hero-visual .login-visual-img {
+  object-position: 55% center;
+}
+
+.login-hero-visual-tint {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, rgba(11, 20, 55, 0.18) 0%, transparent 28%);
+  pointer-events: none;
+}
+
+.login-hero-visual-wave {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 46%;
+  height: clamp(60px, 12vh, 110px);
+  fill: var(--navy, #1B254B);
+  opacity: 0.9;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.login-page--hero .login-visual-credit {
+  bottom: 12px;
+  right: 16px;
+  z-index: 4;
+}
+
+@media (max-width: 1100px) {
+  .login-hero-form-panel {
+    flex-basis: 52%;
+    min-width: 420px;
+  }
+}
+
 /* ── RESPONSIVE DESIGN ── */
 @media (max-width: 860px) {
+  .login-page--hero .login-page-main.login-hero {
+    overflow: visible;
+  }
+  .login-hero-form-panel {
+    flex: 1 1 100%;
+    max-width: 100%;
+    min-width: 0;
+    padding: 36px 20px 110px;
+  }
+  .login-page--hero .login-card-form.login-hero-form {
+    max-width: 420px;
+    padding: 0;
+  }
+
   .login-unified-card {
     max-width: 440px;
     min-height: auto;

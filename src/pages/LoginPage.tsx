@@ -11,7 +11,7 @@ import {
   EyeOff,
   Loader2,
   RefreshCw,
-  Package,
+  Plane,
   ShieldCheck,
   FileText,
 } from 'lucide-react';
@@ -705,7 +705,7 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="login-page-container">
+    <div className="login-page-container login-page--hero">
       {/* ── TOP NAV BAR ── */}
       <header className="speedex-system-header">
         <div className="speedex-header-inner">
@@ -737,15 +737,44 @@ export default function LoginPage() {
         </div>
       </header>
 
-      {/* ── UNIFIED 2-COLUMN LOGIN CARD ── */}
-      <main className="login-page-main">
-        <div className="login-unified-card">
-          {/* LEFT COLUMN: AUTHENTICATION FORM */}
-          <div className="login-card-form">
+      {/* ── FULL-BLEED SPLIT HERO ── */}
+      <main className="login-page-main login-hero">
+        {/* LEFT: FORM PANEL */}
+        <section className="login-hero-form-panel">
+          {/* Decorative backdrop: world dots, flight path, wave */}
+          <div className="login-hero-worldmap" aria-hidden="true" />
+          <svg
+            className="login-hero-flightpath"
+            viewBox="0 0 420 120"
+            fill="none"
+            aria-hidden="true"
+          >
+            <path
+              d="M4 104 C 90 20, 200 10, 300 52 S 380 70, 392 40"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeDasharray="3 7"
+              strokeLinecap="round"
+            />
+          </svg>
+          <Plane className="login-hero-plane" size={34} aria-hidden="true" />
+          <svg
+            className="login-hero-wave"
+            viewBox="0 0 600 160"
+            preserveAspectRatio="none"
+            aria-hidden="true"
+          >
+            <path d="M0,70 C150,150 340,150 600,40 L600,160 L0,160 Z" className="wave-back" />
+            <path d="M0,110 C180,170 380,150 600,90 L600,160 L0,160 Z" className="wave-front" />
+          </svg>
+
+          <div className="login-card-form login-hero-form">
             <div className="card-header">
-              <h1 className="card-title">Welcome Back</h1>
-              <p className="card-subtitle">
-                Sign in with your employee credentials to continue.
+              <h1 className="card-title login-hero-title">
+                Welcome <span className="login-hero-title-accent">Back</span>
+              </h1>
+              <p className="card-subtitle login-hero-subtitle">
+                Sign in with your <strong>Speedex</strong> employee credentials to continue.
               </p>
             </div>
 
@@ -774,11 +803,11 @@ export default function LoginPage() {
               {/* Employee ID */}
               <div className="field-group">
                 <label htmlFor="employee-id" className="field-label">
-                  Employee ID <span style={{ color: '#E31A1A' }}>*</span>
+                  Employee ID <span className="login-req-star">*</span>
                 </label>
                 <div className="field-wrapper">
                   <span className="field-icon">
-                    <User size={16} />
+                    <User size={17} />
                   </span>
                   <input
                     id="employee-id"
@@ -800,11 +829,11 @@ export default function LoginPage() {
               {/* Password */}
               <div className="field-group">
                 <label htmlFor="password-input" className="field-label">
-                  Password <span style={{ color: '#E31A1A' }}>*</span>
+                  Password <span className="login-req-star">*</span>
                 </label>
                 <div className="field-wrapper">
                   <span className="field-icon">
-                    <Lock size={16} />
+                    <Lock size={17} />
                   </span>
                   <input
                     id="password-input"
@@ -827,7 +856,7 @@ export default function LoginPage() {
                     tabIndex={-1}
                     aria-label={showPassword ? 'Hide password' : 'Show password'}
                   >
-                    {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                    {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
                   </button>
                 </div>
               </div>
@@ -867,7 +896,7 @@ export default function LoginPage() {
               {/* Submit Button */}
               <button
                 type="submit"
-                className="submit-btn"
+                className="submit-btn login-hero-submit"
                 disabled={isSubmitting || lockoutSeconds > 0}
               >
                 {isSubmitting ? (
@@ -887,6 +916,9 @@ export default function LoginPage() {
             </form>
 
             {/* Legal Notice / Terms & Privacy Links */}
+            <div className="login-legal-divider" aria-hidden="true">
+              <span />
+            </div>
             <div className="login-legal-notice">
               <span>By signing in, you understand and agree to the Speedex</span>{' '}
               <button
@@ -913,36 +945,28 @@ export default function LoginPage() {
               </p>
             </footer>
           </div>
+        </section>
 
-          {/* RIGHT COLUMN: #ROADTO30 SPEEDEX TEAM ILLUSTRATION (Starkfest Inspo) */}
-          <div className="login-card-visual" aria-hidden="true">
-            <img
-              src="/login-background.jpg"
-              alt="Speedex 30 Years Team"
-              className="login-visual-img"
-            />
-            {/* Subtle color grading tint overlay (Navy / Teal harmonious blend) */}
-            <div className="login-visual-color-grade" />
-
-            {/* Soft gradient feather along the crescent curve */}
-            <div className="login-visual-curve-feather" />
-
-            {/* Organic convex crescent curve (Starkfest Inspo SVG) */}
-            <svg
-              className="login-visual-curve"
-              viewBox="0 0 40 500"
-              preserveAspectRatio="none"
-              aria-hidden="true"
-            >
-              <path d="M0,0 Q40,250 0,500 L0,0 Z" fill="#ffffff" />
-            </svg>
-
-            {/* Subtle artist credit */}
-            <span className="login-visual-credit" aria-label="Illustration credit">
-              Illustrated by: riya
-            </span>
-          </div>
-        </div>
+        {/* RIGHT: SPEEDEX 30 YEARS TEAM ILLUSTRATION */}
+        <section className="login-card-visual login-hero-visual" aria-hidden="true">
+          <img
+            src="/login-background.jpg"
+            alt=""
+            className="login-visual-img"
+          />
+          <div className="login-hero-visual-tint" />
+          <svg
+            className="login-hero-visual-wave"
+            viewBox="0 0 400 140"
+            preserveAspectRatio="none"
+            aria-hidden="true"
+          >
+            <path d="M400,20 C300,90 160,120 0,140 L400,140 Z" />
+          </svg>
+          <span className="login-visual-credit" aria-label="Illustration credit">
+            Illustrated by: riya
+          </span>
+        </section>
       </main>
 
       {/* ── LEGAL DOCUMENT MODAL (Terms of Use / Privacy Statement) ── */}
