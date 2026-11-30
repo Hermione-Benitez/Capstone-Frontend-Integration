@@ -40,16 +40,18 @@ export function prewarmBackend(systemKey: 'stars' | 'dms' | 'foms' | string): vo
   const targetUrl = SUBSYSTEM_API_URLS[key];
   if (!targetUrl) return;
 
-  // Use fetch with no-cors and HEAD/GET to trigger Azure App Service container spin-up
+  // Use same-origin proxy in browser to warm the exact route and TLS/HTTP2 socket used by login
   try {
-    const healthUrl = `${targetUrl}/api/health`;
+    const isBrowser = typeof window !== 'undefined';
+    const healthPath = key === 'stars' ? '/api/health/live' : '/api/health';
+    const healthUrl = isBrowser ? `/api/${key}${healthPath}` : `${targetUrl}${healthPath}`;
     fetch(healthUrl, {
       method: 'GET',
-      mode: 'no-cors',
+      mode: isBrowser ? 'same-origin' : 'no-cors',
       cache: 'no-cache',
     }).catch(() => {
-      // Fallback ping to root URL
-      fetch(targetUrl, {
+      // Fallback ping to direct target URL
+      fetch(`${targetUrl}${healthPath}`, {
         method: 'GET',
         mode: 'no-cors',
         cache: 'no-cache',
