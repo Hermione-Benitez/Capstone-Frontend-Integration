@@ -8,9 +8,6 @@ import {
   FileText,
   Check,
   Globe,
-  Lock,
-  CheckCircle2,
-  Building2,
 } from 'lucide-react';
 import { getStoredAuthSession } from '../utils/auth';
 import { STARS_API_URL } from '../config/env';
@@ -111,134 +108,104 @@ export default function PrivacyNoticePage() {
         </div>
       </header>
 
-      {/* ── 2-COLUMN SPLIT LAYOUT ── */}
-      <div className="login-page-split">
-        {/* LEFT PANEL */}
-        <aside className="login-left">
-          <div className="login-decorative-circle circle-1" />
-          <div className="login-decorative-circle circle-2" />
-          <div className="login-left-content">
-            <div className="login-brand-badge">
-              <div className="brand-icon-box">
-                <ShieldCheck size={22} />
+      <main className="login-page-main">
+        <div className="login-unified-card onboarding-unified-card">
+          {/* ── LEFT: NAVY TIMELINE ── */}
+          <aside className="onboarding-card-navy">
+            <div className="onboarding-glow-orb orb-1" aria-hidden="true" />
+            <div className="onboarding-glow-orb orb-2" aria-hidden="true" />
+            <div className="onboarding-grid-texture" aria-hidden="true" />
+
+            <div className="onboarding-navy-content">
+              <div className="onboarding-headline">
+                <h2>
+                  Data Privacy &amp; Governance,
+                  <br />
+                  <span className="headline-gradient">protecting trust across every consignment.</span>
+                </h2>
+                <p className="headline-desc">
+                  Speedex Courier &amp; Forwarder, Inc. strictly complies with Republic Act No. 10173 (Data
+                  Privacy Act of 2012). All staff accounts across STARS, DMS, and FOMS must confirm compliance
+                  before accessing operational systems.
+                </p>
               </div>
-              <div>
-                <span className="brand-title-badge">Employee Gateway</span>
-                <span className="brand-sub-badge">COMPLIANCE &amp; GOVERNANCE</span>
+
+              <div className="navy-timeline" role="navigation" aria-label="Onboarding Progress">
+                <div className="timeline-track-rail" />
+
+                <div className="timeline-step completed">
+                  <div className="timeline-node">
+                    <Check size={14} strokeWidth={3} />
+                  </div>
+                  <div className="timeline-info">
+                    <span className="timeline-step-tag">Step 1</span>
+                    <strong className="timeline-step-title">Staff Profile Setup</strong>
+                    <span className="timeline-step-desc">Personal details and mobile contact verified</span>
+                  </div>
+                </div>
+
+                <div className="timeline-step completed">
+                  <div className="timeline-node">
+                    <Check size={14} strokeWidth={3} />
+                  </div>
+                  <div className="timeline-info">
+                    <span className="timeline-step-tag">Step 2</span>
+                    <strong className="timeline-step-title">Security Password</strong>
+                    <span className="timeline-step-desc">OWASP-compliant high entropy password established</span>
+                  </div>
+                </div>
+
+                <div className="timeline-step active">
+                  <div className="timeline-node">3</div>
+                  <div className="timeline-info">
+                    <span className="timeline-step-tag">Step 3</span>
+                    <strong className="timeline-step-title">Privacy &amp; Terms</strong>
+                    <span className="timeline-step-desc">Republic Act No. 10173 statutory compliance agreement</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="privacy-npc-note">
+                <div className="privacy-npc-note-title">
+                  <ShieldCheck size={15} />
+                  <span>National Privacy Commission (NPC) Aligned</span>
+                </div>
+                <p>
+                  Staff accounts, customer consignments, waybills, and dispatch telematics are managed under strict
+                  confidentiality, ISO/IEC 27001 data protection principles, and secure access audits.
+                </p>
+              </div>
+            </div>
+          </aside>
+
+          {/* ── RIGHT: AGREEMENT ── */}
+          <section className="onboarding-card-white privacy-card-white">
+            {/* Stepper */}
+            <div className="onboarding-stepper privacy-stepper" role="navigation" aria-label="Onboarding Progress">
+              <div className="stepper-track" aria-hidden="true">
+                <div className="stepper-track-progress filled" />
+              </div>
+              <div className="stepper-node completed">
+                <div className="stepper-node-circle">
+                  <Check size={14} strokeWidth={3} />
+                </div>
+                <span className="stepper-node-title">Profile</span>
+              </div>
+              <div className="stepper-node completed">
+                <div className="stepper-node-circle">
+                  <Check size={14} strokeWidth={3} />
+                </div>
+                <span className="stepper-node-title">Password</span>
+              </div>
+              <div className="stepper-node active">
+                <div className="stepper-node-circle">3</div>
+                <span className="stepper-node-title">Privacy</span>
               </div>
             </div>
 
-            <div className="login-headline">
-              <h2>
-                Data Privacy &amp; Governance,<br />
-                <span className="headline-accent">protecting trust across every consignment.</span>
-              </h2>
-              <p className="headline-body">
-                Speedex Courier &amp; Forwarder, Inc. strictly complies with Republic Act No. 10173
-                (Data Privacy Act of 2012). All staff accounts across STARS, DMS, and FOMS must confirm compliance
-                before accessing operational systems.
-              </p>
-            </div>
-
-            {/* Step Roadmap */}
-            <div className="onboarding-steps-aside">
-              <div className="aside-step-item done">
-                <div className="aside-step-bullet">
-                  <Check size={14} />
-                </div>
-                <div className="aside-step-text">
-                  <strong>Staff Profile Setup</strong>
-                  <span>Personal details and mobile contact verified.</span>
-                </div>
-              </div>
-
-              <div className="aside-step-item done">
-                <div className="aside-step-bullet">
-                  <Check size={14} />
-                </div>
-                <div className="aside-step-text">
-                  <strong>Security Password</strong>
-                  <span>OWASP-compliant high entropy password established.</span>
-                </div>
-              </div>
-
-              <div className="aside-step-item current">
-                <div className="aside-step-bullet">3</div>
-                <div className="aside-step-text">
-                  <strong>Privacy &amp; Terms</strong>
-                  <span>Republic Act No. 10173 statutory compliance agreement.</span>
-                </div>
-              </div>
-            </div>
-
-            <div className="onboarding-compliance-box">
-              <div className="compliance-icon-row">
-                <FileText size={18} className="compliance-icon" />
-                <span>National Privacy Commission (NPC) Aligned</span>
-              </div>
-              <p>
-                Staff accounts, customer consignments, waybills, and dispatch telematics are managed under strict
-                confidentiality, ISO/IEC 27001 data protection principles, and secure access audits.
-              </p>
-            </div>
-          </div>
-        </aside>
-
-        {/* RIGHT PANEL */}
-        <main className="login-right">
-          <div className="login-card onboarding-card-enhanced privacy-card-enhanced">
-            <button
-              type="button"
-              className="back-to-public-btn"
-              onClick={() => navigate('/login')}
-              aria-label="Back to Login"
-            >
-              <ArrowLeft size={14} />
-              <span>Back to Login</span>
-            </button>
-
-            {/* Stepper Progress Indicator */}
-            <div className="onboarding-stepper" role="navigation" aria-label="Onboarding Progress">
-              <div className="stepper-step completed">
-                <div className="stepper-circle">
-                  <Check size={14} />
-                </div>
-                <div className="stepper-labels">
-                  <span className="step-tag">Step 1</span>
-                  <span className="step-name">Profile Details</span>
-                </div>
-              </div>
-
-              <div className="stepper-connector">
-                <div className="stepper-connector-line filled" />
-              </div>
-
-              <div className="stepper-step completed">
-                <div className="stepper-circle">
-                  <Check size={14} />
-                </div>
-                <div className="stepper-labels">
-                  <span className="step-tag">Step 2</span>
-                  <span className="step-name">New Password</span>
-                </div>
-              </div>
-
-              <div className="stepper-connector">
-                <div className="stepper-connector-line filled" />
-              </div>
-
-              <div className="stepper-step active">
-                <div className="stepper-circle">3</div>
-                <div className="stepper-labels">
-                  <span className="step-tag">Step 3</span>
-                  <span className="step-name">Privacy Agreement</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Card Header */}
-            <div className="card-header">
-              <span className="header-badge">STATUTORY DATA GOVERNANCE</span>
+            {/* Header */}
+            <div className="onboarding-card-header">
+              <span className="privacy-header-badge">Statutory Data Governance</span>
               <h1 className="card-title">Speedex Privacy Agreement</h1>
               <p className="card-subtitle">
                 Republic Act No. 10173 (Data Privacy Act of 2012) Corporate Policy Sign-Off
@@ -251,12 +218,11 @@ export default function PrivacyNoticePage() {
                 <FileText size={13} />
                 <span>POLICY REF: SPX-DPA-2026-V1</span>
               </span>
-              <span className="privacy-meta-badge">CONFIDENTIAL / STAFF USE</span>
+              <span className="privacy-meta-badge">Confidential / Staff Use</span>
             </div>
 
-            {/* Error Message */}
             {error && (
-              <div className="alert-banner danger">
+              <div className="alert-banner danger" role="alert">
                 <div>{error}</div>
               </div>
             )}
@@ -329,7 +295,7 @@ export default function PrivacyNoticePage() {
                   required
                 />
                 <div className="privacy-custom-checkbox" aria-hidden="true">
-                  {hasAgreed && <Check size={15} strokeWidth={3} />}
+                  {hasAgreed && <Check size={13} strokeWidth={3} />}
                 </div>
                 <div className="privacy-checkbox-text">
                   <strong>I have read, understood, and voluntarily agree</strong> to the Speedex Data Privacy Agreement
@@ -337,27 +303,44 @@ export default function PrivacyNoticePage() {
                 </div>
               </label>
 
-              <button
-                type="submit"
-                className="submit-btn onboarding-submit-btn privacy-submit-btn"
-                disabled={!hasAgreed || isSubmitting}
-              >
-                {isSubmitting ? (
-                  <>
-                    <Loader2 size={18} className="spinner" />
-                    <span>Authorizing &amp; Launching {systemName}...</span>
-                  </>
-                ) : (
-                  <>
-                    <span>I Agree &amp; Launch {systemName}</span>
-                    <ArrowRight size={18} />
-                  </>
-                )}
-              </button>
+              <div className="step-actions-row">
+                <button
+                  type="button"
+                  className="step-back-btn"
+                  onClick={() => navigate('/login')}
+                  disabled={isSubmitting}
+                >
+                  <ArrowLeft size={15} />
+                  <span>Back</span>
+                </button>
+                <button
+                  type="submit"
+                  className="submit-btn onboarding-submit-btn flex-1"
+                  disabled={!hasAgreed || isSubmitting}
+                >
+                  {isSubmitting ? (
+                    <>
+                      <Loader2 size={18} className="spinner" />
+                      <span>Authorizing &amp; Launching {systemName}...</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>I Agree &amp; Launch {systemName}</span>
+                      <ArrowRight size={18} />
+                    </>
+                  )}
+                </button>
+              </div>
             </form>
-          </div>
-        </main>
-      </div>
+
+            <footer className="login-footer">
+              <p className="login-footer-copy">
+                © 2026 <span className="login-footer-company">Speedex Courier &amp; Forwarder, Inc.</span> · All rights reserved.
+              </p>
+            </footer>
+          </section>
+        </div>
+      </main>
     </div>
   );
 }
