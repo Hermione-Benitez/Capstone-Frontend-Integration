@@ -1,5 +1,6 @@
 import { useEffect, useRef, useCallback } from 'react';
-import { clearAuthSession } from '../utils/auth';
+import { clearAuthSession, getStoredAuthSession } from '../utils/auth';
+import { getActiveBackendUrl } from '../utils/loadBalancer';
 
 const INACTIVITY_TIMEOUT_MS = 15 * 60 * 1000; // 15 minutes
 const ACTIVITY_EVENTS = [
@@ -10,6 +11,26 @@ export function useCentralSessionTimeout(isAuthenticated: boolean) {
   const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const handleTimeout = useCallback(() => {
+    const session = getStoredAuthSession();
+    const starsToken = session?.systemTokens?.stars?.token;
+    if (starsToken) {
+      try {
+        const starsApi = getActiveBackendUrl('stars');
+        fetch(`${starsApi}/api/Auth/logout?reason=inactivity`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${starsToken}`,
+          },
+          keepalive: true,
+        }).catch(() => {
+          // best-effort inactivity logout notification
+        });
+      } catch {
+        // ignore
+      }
+    }
+
     clearAuthSession();
     window.location.href = '/login?action=logout&reason=inactivity';
   }, []);
