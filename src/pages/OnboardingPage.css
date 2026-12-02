@@ -727,6 +727,228 @@
   text-align: center;
 }
 
+/* ================================================================
+   STEP 3 — PRIVACY AGREEMENT
+   ================================================================ */
+
+/* NPC compliance note (left navy column) */
+.privacy-npc-note {
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.privacy-npc-note-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #2DD4BF;
+  margin-bottom: 6px;
+}
+
+.privacy-npc-note p {
+  margin: 0;
+  font-size: 0.7rem;
+  line-height: 1.5;
+  color: #94A3B8;
+}
+
+/* Right column */
+.privacy-card-white {
+  justify-content: flex-start;
+  min-width: 0;
+}
+
+.privacy-stepper {
+  max-width: 340px;
+}
+
+.privacy-header-badge {
+  display: inline-block;
+  margin-bottom: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(0, 169, 157, 0.1);
+  color: #00776D;
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.privacy-card-white .onboarding-card-header .card-subtitle {
+  max-width: 420px;
+}
+
+/* Policy reference bar */
+.privacy-meta-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.privacy-meta-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: #F1F5F9;
+  border: 1px solid #E2E8F0;
+  color: #334155;
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  font-family: 'JetBrains Mono', 'Consolas', monospace;
+}
+
+.privacy-meta-badge {
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: #FEF3C7;
+  border: 1px solid #FDE68A;
+  color: #92400E;
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* Scrollable document */
+.privacy-document-scrollbox {
+  flex: 1 1 auto;
+  min-height: 140px;
+  max-height: 230px;
+  overflow-y: auto;
+  padding: 14px 16px;
+  margin-bottom: 10px;
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  border-radius: 10px;
+  scrollbar-width: thin;
+  scrollbar-color: #CBD5E1 transparent;
+}
+
+.privacy-document-scrollbox:focus-visible {
+  outline: none;
+  border-color: #00776D;
+  box-shadow: 0 0 0 3px rgba(0, 119, 109, 0.14);
+}
+
+.privacy-document-scrollbox::-webkit-scrollbar {
+  width: 6px;
+}
+
+.privacy-document-scrollbox::-webkit-scrollbar-thumb {
+  background: #CBD5E1;
+  border-radius: 999px;
+}
+
+.privacy-section + .privacy-section {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed #E2E8F0;
+}
+
+.privacy-section-header {
+  margin: 0 0 4px 0;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #0B1437;
+}
+
+.privacy-section p {
+  margin: 0;
+  font-size: 0.74rem;
+  line-height: 1.55;
+  color: #475569;
+  text-align: justify;
+}
+
+.privacy-section strong {
+  color: #00776D;
+}
+
+/* Acceptance checkbox card */
+.privacy-checkbox-card {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1.5px solid #CBD5E1;
+  border-radius: 10px;
+  background: #FFFFFF;
+  cursor: pointer;
+  transition: border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
+}
+
+.privacy-checkbox-card:hover {
+  border-color: #94A3B8;
+}
+
+.privacy-checkbox-card.is-agreed {
+  border-color: #00A99D;
+  background: rgba(0, 169, 157, 0.05);
+  box-shadow: 0 0 0 3px rgba(0, 169, 157, 0.1);
+}
+
+.privacy-checkbox-input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+}
+
+.privacy-custom-checkbox {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  border-radius: 5px;
+  border: 2px solid #94A3B8;
+  background: #FFFFFF;
+  color: #FFFFFF;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s ease;
+}
+
+.privacy-checkbox-card.is-agreed .privacy-custom-checkbox {
+  background: #00A99D;
+  border-color: #00A99D;
+}
+
+.privacy-checkbox-input:focus-visible + .privacy-custom-checkbox {
+  box-shadow: 0 0 0 3px rgba(0, 119, 109, 0.25);
+}
+
+.privacy-checkbox-text {
+  font-size: 0.73rem;
+  line-height: 1.45;
+  color: #475569;
+}
+
+.privacy-checkbox-text strong {
+  color: #0B1437;
+}
+
+.privacy-card-white .step-actions-row {
+  margin-top: 10px;
+}
+
+.privacy-card-white .onboarding-submit-btn {
+  margin-top: 0;
+}
+
 /* ── RESPONSIVE DESIGN ── */
 @media (max-width: 960px) {
   .onboarding-unified-card {

@@ -4,14 +4,13 @@ import {
   Lock,
   User,
   ArrowRight,
-  Home,
+  ArrowLeft,
   AlertTriangle,
   CheckCircle,
   Eye,
   EyeOff,
   Loader2,
   RefreshCw,
-  Package,
   ShieldCheck,
   FileText,
 } from 'lucide-react';
@@ -29,10 +28,21 @@ import {
 import { checkRateLimit, recordFailedAttempt, resetRateLimit, forceLockAccount } from '../utils/rateLimiter';
 import { prewarmBackend, getActiveBackendUrl, getBackendCandidates } from '../utils/loadBalancer';
 import LegalDocumentModal, { type LegalDocType } from '../components/LegalDocumentModal';
+import AuthHeroLayout from '../components/AuthHeroLayout';
 import './LoginPage.css';
 
 const REMEMBER_ME_KEY = 'speedex_remember_me';
 const REMEMBERED_ID_KEY = 'speedex_remembered_employee_id';
+const APPROVAL_POLL_INTERVAL_MS = 2000;
+
+interface PendingApprovalState {
+  requestId: string;
+  approvalToken: string;
+  expiresAt: string;
+  remainingSeconds: number;
+  approvalBaseUrl: string;
+  cleanId: string;
+}
 
 function getRememberedId(): string {
   if (typeof window === 'undefined') return '';
@@ -74,6 +84,12 @@ export default function LoginPage() {
   // In-flight request controller to cancel duplicate requests on re-submit
   const abortControllerRef = useRef<AbortController | null>(null);
 
+  // Device approval waiting state (response-driven opt-in only)
+  const [pendingApproval, setPendingApproval] = useState<PendingApprovalState | null>(null);
+  const [isCancellingApproval, setIsCancellingApproval] = useState(false);
+  const pendingPasswordRef = useRef<string>('');
+  const approvalCompletedRef = useRef<boolean>(false);
+
   // Trigger silent Azure App Service pre-warming for backends on mount.
   // Pre-warm STARS immediately; defer companion systems (DMS/FOMS) by 1500ms to avoid saturating connection pools.
   useEffect(() => {
@@ -106,6 +122,16 @@ export default function LoginPage() {
           type: 'warning',
           message: 'Your session has expired. Please sign in again.',
         });
+      } else if (reason === 'session_revoked') {
+        setBannerAlert({
+          type: 'warning',
+          message: 'This session was revoked from another device. Please sign in again.',
+        });
+      } else if (reason === 'session_terminated') {
+        setBannerAlert({
+          type: 'warning',
+          message: 'Your session was ended. Please sign in again.',
+        });
       } else {
         setBannerAlert({
           type: 'success',
@@ -130,6 +156,450 @@ export default function LoginPage() {
     }, 1000);
     return () => clearInterval(interval);
   }, [lockoutSeconds]);
+
+  const finalizeAuthenticatedSession = (
+    sessionPayload: AuthSession,
+    cleanId: string,
+    isPasswordChanged: boolean | undefined,
+    hasAcceptedTerms: boolean | undefined,
+    profileData: Record<string, any> | null
+  ) => {
+    resetRateLimit(cleanId);
+    if (rememberMe) {
+      localStorage.setItem(REMEMBER_ME_KEY, 'true');
+      localStorage.setItem(REMEMBERED_ID_KEY, cleanId);
+    } else {
+      localStorage.removeItem(REMEMBER_ME_KEY);
+      localStorage.removeItem(REMEMBERED_ID_KEY);
+    }
+
+    saveAuthSession(sessionPayload);
+
+    // Check if Onboarding is required (temporary password not yet changed)
+    if (isPasswordChanged === false && !isSuperAdmin(cleanId)) {
+      if (profileData) {
+        try {
+          sessionStorage.setItem('onboarding_profile', JSON.stringify(profileData));
+        } catch {
+          // ignore
+        }
+      }
+      startTransition(() => {
+        const contactQuery = profileData?.contactNumber ? `&contactNumber=${encodeURIComponent(profileData.contactNumber)}` : '';
+        const firstQuery = profileData?.firstName ? `&firstName=${encodeURIComponent(profileData.firstName)}` : '';
+        const lastQuery = profileData?.lastName ? `&lastName=${encodeURIComponent(profileData.lastName)}` : '';
+        navigate(`/onboarding?employeeId=${encodeURIComponent(cleanId)}${contactQuery}${firstQuery}${lastQuery}`, {
+          state: { profile: profileData },
+        });
+      });
+      return;
+    }
+
+    // Check if Privacy Agreement is required
+    if (hasAcceptedTerms === false) {
+      startTransition(() => {
+        navigate(`/privacy-notice?employeeId=${encodeURIComponent(cleanId)}`);
+      });
+      return;
+    }
+
+    // Check single-system vs multi-system access
+    const singleSubsystem = getPrimarySubsystem(sessionPayload);
+    if (singleSubsystem && !isSuperAdmin(cleanId)) {
+      // Account has authorization for strictly ONE system: bypass the portal and enter dashboard immediately
+      redirectToSubsystem(singleSubsystem, sessionPayload);
+      return;
+    }
+
+    // Fully onboarded multi-system user (or superadmin 0000): Navigate to Central Landing Page (/portal)
+    startTransition(() => {
+      navigate('/portal');
+    });
+  };
+
+  const completeStarsLogin = async (
+    data: Record<string, any>,
+    starsCandidate: string,
+    cleanId: string,
+    loginPassword: string,
+    abortController: AbortController
+  ) => {
+    const isPasswordChanged: boolean | undefined = data.isPasswordChanged;
+    const hasAcceptedTerms: boolean | undefined = data.hasAcceptedTerms;
+
+    // Parse allowed systems
+    let allowedList: string[] = ['STARS'];
+    if (isSuperAdmin(cleanId)) {
+      allowedList = ['STARS', 'DMS', 'FOMS'];
+    } else if (data.allowedSystems) {
+      allowedList = data.allowedSystems
+        .split(',')
+        .map((s: string) => s.trim().toUpperCase())
+        .filter(Boolean);
+    }
+
+    let contact = extractContactNumber(data);
+    let firstName = data.firstName || '';
+    let middleName = data.middleName || '';
+    let lastName = data.lastName || '';
+    let suffix = data.suffix || '';
+    let fullName = data.fullName || data.userName || '';
+
+    // Only probe /api/Auth/me during onboarding (isPasswordChanged === false) when profile fields are missing
+    const authToken = data.accessToken || data.token;
+    if (data.isPasswordChanged === false && (!contact || !firstName || !lastName) && authToken) {
+      try {
+        const meRes = await fetch(`${starsCandidate}/api/Auth/me`, {
+          signal: abortController.signal,
+          headers: {
+            Authorization: `Bearer ${authToken}`,
+          },
+        });
+        if (meRes.ok) {
+          const meRaw = await meRes.json();
+          const meData = meRaw?.data || meRaw;
+          if (meData) {
+            contact = contact || extractContactNumber(meData);
+            firstName = firstName || meData.firstName || '';
+            middleName = middleName || meData.middleName || '';
+            lastName = lastName || meData.lastName || '';
+            suffix = suffix || meData.suffix || '';
+            fullName = fullName || meData.fullName || `${firstName} ${lastName}`.trim();
+          }
+        }
+      } catch (e) {
+        console.warn('Could not probe /api/Auth/me for STARS user:', e);
+      }
+    }
+
+    const normalizedContact = normalizePhMobile(
+      contact || data.contactNumber || data.mobileNumber || data.phoneNumber || data.phone || ''
+    );
+
+    const profileData: Record<string, any> = {
+      firstName,
+      middleName,
+      lastName,
+      suffix,
+      contactNumber: normalizedContact,
+      employeeId: cleanId,
+      fullName: fullName || cleanId,
+    };
+
+    const systemTokens: NonNullable<AuthSession['systemTokens']> = {
+      stars: {
+        token: authToken || '',
+        refreshToken: data.refreshToken || '',
+        role: data.role || 'Staff',
+      },
+    };
+
+    const COMPANION_AUTH_TIMEOUT_MS = 4000;
+
+    const fetchWithTimeout = async (url: string, init: RequestInit): Promise<Response> => {
+      const timeoutController = new AbortController();
+      const onParentAbort = () => timeoutController.abort();
+      abortController.signal.addEventListener('abort', onParentAbort, { once: true });
+      const timer = setTimeout(() => timeoutController.abort(), COMPANION_AUTH_TIMEOUT_MS);
+      try {
+        return await fetch(url, { ...init, signal: timeoutController.signal });
+      } finally {
+        clearTimeout(timer);
+        abortController.signal.removeEventListener('abort', onParentAbort);
+      }
+    };
+
+    const authenticateCompanionDms = async () => {
+      const dmsCandidates = getBackendCandidates('dms');
+      for (const dmsCandidate of dmsCandidates) {
+        try {
+          const dmsRes = await fetchWithTimeout(`${dmsCandidate}/api/auth/login`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              employeeId: cleanId,
+              username: cleanId,
+              identifier: cleanId,
+              password: loginPassword,
+            }),
+          });
+          const rawDms = await dmsRes.json().catch(() => null);
+          let dmsToken = rawDms?.token;
+          let dmsRefreshToken = rawDms?.refreshToken || '';
+          let dmsRole = rawDms?.role;
+
+          if (!dmsToken && authToken) {
+            try {
+              const ssoRes = await fetchWithTimeout(`${dmsCandidate}/api/auth/sso-exchange`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ token: authToken }),
+              });
+              const ssoData = await ssoRes.json().catch(() => null);
+              if (ssoData?.token) {
+                dmsToken = ssoData.token;
+                dmsRefreshToken = ssoData.refreshToken || '';
+                dmsRole = ssoData.role;
+              }
+            } catch {
+              // ignore
+            }
+          }
+
+          if (dmsToken) {
+            const claims = parseJwtPayload(dmsToken);
+            if (claims) {
+              dmsRole = dmsRole || claims['http://schemas.microsoft.com/ws/2008/06/identity/claims/role'] || claims.role;
+            }
+            return {
+              token: dmsToken,
+              refreshToken: dmsRefreshToken,
+              role: dmsRole,
+            };
+          }
+        } catch (dmsErr) {
+          console.warn('Could not authenticate simultaneously with DMS:', dmsErr);
+        }
+      }
+      return null;
+    };
+
+    const authenticateCompanionFoms = async () => {
+      const fomsCandidates = getBackendCandidates('foms');
+      for (const fomsCandidate of fomsCandidates) {
+        try {
+          const fomsRes = await fetchWithTimeout(`${fomsCandidate}/api/auth/login`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              employeeId: cleanId,
+              employeeNumber: cleanId,
+              username: cleanId,
+              identifier: cleanId,
+              password: loginPassword,
+            }),
+          });
+          const rawFoms = await fomsRes.json().catch(() => null);
+          const fomsData = rawFoms?.data || rawFoms;
+          let fToken = fomsData?.accessToken || fomsData?.tokens?.accessToken || fomsData?.token;
+          let fRefreshToken = fomsData?.refreshToken || fomsData?.tokens?.refreshToken || '';
+          let fRole = fomsData?.role || fomsData?.user?.role;
+
+          if (!fToken && authToken) {
+            try {
+              const ssoRes = await fetchWithTimeout(`${fomsCandidate}/api/auth/sso-exchange`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ token: authToken }),
+              });
+              const ssoData = await ssoRes.json().catch(() => null);
+              const unwrapped = ssoData?.data || ssoData;
+              if (unwrapped?.accessToken || unwrapped?.token) {
+                fToken = unwrapped.accessToken || unwrapped.token;
+                fRefreshToken = unwrapped.refreshToken || '';
+                fRole = unwrapped.role || unwrapped.user?.role;
+              }
+            } catch {
+              // ignore
+            }
+          }
+
+          if (fToken) {
+            return {
+              token: fToken,
+              refreshToken: fRefreshToken,
+              role: fRole,
+            };
+          }
+        } catch (fomsErr) {
+          console.warn('Could not authenticate simultaneously with FOMS:', fomsErr);
+        }
+      }
+      return null;
+    };
+
+    // Companion Authentication: Execute authorized DMS/FOMS auth concurrently with bounded timeout
+    const companionTasks: Array<Promise<void>> = [];
+    if (allowedList.includes('DMS')) {
+      companionTasks.push(
+        authenticateCompanionDms().then((res) => {
+          if (res) systemTokens.dms = res;
+        })
+      );
+    }
+    if (allowedList.includes('FOMS')) {
+      companionTasks.push(
+        authenticateCompanionFoms().then((res) => {
+          if (res) systemTokens.foms = res;
+        })
+      );
+    }
+    if (companionTasks.length > 0) {
+      await Promise.allSettled(companionTasks);
+    }
+
+    const sessionPayload: AuthSession = {
+      authToken: authToken || '',
+      refreshToken: data.refreshToken || '',
+      userRole: data.role || 'Staff',
+      employeeId: cleanId,
+      employeeName: fullName || cleanId,
+      allowedSystems: allowedList,
+      contactNumber: normalizedContact,
+      systemTokens,
+    };
+
+    finalizeAuthenticatedSession(
+      sessionPayload,
+      cleanId,
+      isPasswordChanged,
+      hasAcceptedTerms,
+      profileData
+    );
+  };
+
+  const sendCancelBeacon = (approval: PendingApprovalState) => {
+    try {
+      fetch(`${approval.approvalBaseUrl}/api/Auth/login-approval/cancel`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          requestId: approval.requestId,
+          approvalToken: approval.approvalToken,
+        }),
+        keepalive: true,
+      }).catch(() => {
+        // best-effort cancel notification
+      });
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleCancelApproval = () => {
+    if (!pendingApproval || isCancellingApproval) return;
+    setIsCancellingApproval(true);
+    approvalCompletedRef.current = true;
+    sendCancelBeacon(pendingApproval);
+    pendingPasswordRef.current = '';
+    setPendingApproval(null);
+    setIsCancellingApproval(false);
+    setBannerAlert({
+      type: 'warning',
+      message: 'Login verification was cancelled.',
+    });
+  };
+
+  // Device approval countdown, 2000ms status polling, and pagehide/unmount cancellation
+  useEffect(() => {
+    if (!pendingApproval) return;
+
+    approvalCompletedRef.current = false;
+    const pollAbortController = new AbortController();
+    let isDisposed = false;
+
+    const countdownInterval = setInterval(() => {
+      setPendingApproval((prev) => {
+        if (!prev) return null;
+        return {
+          ...prev,
+          remainingSeconds: Math.max(0, prev.remainingSeconds - 1),
+        };
+      });
+    }, 1000);
+
+    const pollStatus = async () => {
+      if (isDisposed || approvalCompletedRef.current) return;
+      try {
+        const statusRes = await fetch(
+          `${pendingApproval.approvalBaseUrl}/api/Auth/login-approval/status`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              requestId: pendingApproval.requestId,
+              approvalToken: pendingApproval.approvalToken,
+            }),
+            signal: pollAbortController.signal,
+          }
+        );
+
+        const rawStatus = await statusRes.json().catch(() => null);
+        const payload = rawStatus?.data || rawStatus;
+        if (!payload || isDisposed || approvalCompletedRef.current) return;
+
+        if (payload.status === 'Approved' && payload.auth) {
+          approvalCompletedRef.current = true;
+          clearInterval(countdownInterval);
+          clearInterval(pollInterval);
+          const transientPassword = pendingPasswordRef.current;
+          pendingPasswordRef.current = '';
+          setPendingApproval(null);
+          await completeStarsLogin(
+            payload.auth,
+            pendingApproval.approvalBaseUrl,
+            pendingApproval.cleanId,
+            transientPassword,
+            pollAbortController
+          );
+          return;
+        }
+
+        if (payload.status === 'Denied' || payload.status === 'Expired' || payload.status === 'Cancelled') {
+          approvalCompletedRef.current = true;
+          clearInterval(countdownInterval);
+          clearInterval(pollInterval);
+          pendingPasswordRef.current = '';
+          setPendingApproval(null);
+
+          if (payload.status === 'Denied') {
+            setErrorMessage(payload.message || 'Login request was denied from your active device.');
+          } else if (payload.status === 'Expired') {
+            setErrorMessage(payload.message || 'Login approval request expired. Please sign in again.');
+          } else {
+            setBannerAlert({
+              type: 'warning',
+              message: payload.message || 'Login verification was cancelled.',
+            });
+          }
+          return;
+        }
+
+        if (payload.status === 'Pending' && typeof payload.remainingSeconds === 'number') {
+          setPendingApproval((prev) =>
+            prev ? { ...prev, remainingSeconds: Math.max(0, payload.remainingSeconds) } : null
+          );
+        }
+      } catch (err: unknown) {
+        if ((err as Error)?.name === 'AbortError') return;
+        // Transient network error: keep polling until approved, cancelled, or expired
+      }
+    };
+
+    const pollInterval = setInterval(pollStatus, APPROVAL_POLL_INTERVAL_MS);
+
+    const handlePageHide = () => {
+      if (!approvalCompletedRef.current) {
+        approvalCompletedRef.current = true;
+        sendCancelBeacon(pendingApproval);
+        pendingPasswordRef.current = '';
+      }
+    };
+
+    window.addEventListener('pagehide', handlePageHide);
+
+    return () => {
+      isDisposed = true;
+      clearInterval(countdownInterval);
+      clearInterval(pollInterval);
+      pollAbortController.abort();
+      window.removeEventListener('pagehide', handlePageHide);
+      if (!approvalCompletedRef.current) {
+        sendCancelBeacon(pendingApproval);
+        pendingPasswordRef.current = '';
+      }
+    };
+  }, [pendingApproval?.requestId]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -202,232 +672,30 @@ export default function LoginPage() {
 
           if (starsRes.ok && rawStars?.isSuccess) {
             const data = rawStars.data || rawStars;
-            authSuccess = true;
-            isPasswordChanged = data.isPasswordChanged;
-            hasAcceptedTerms = data.hasAcceptedTerms;
 
-            // Parse allowed systems
-            let allowedList: string[] = ['STARS'];
-            if (isSuperAdmin(cleanId)) {
-              allowedList = ['STARS', 'DMS', 'FOMS'];
-            } else if (data.allowedSystems) {
-              allowedList = data.allowedSystems
-                .split(',')
-                .map((s: string) => s.trim().toUpperCase())
-                .filter(Boolean);
+            // Strictly optional & response-driven: only enter waiting view when backend explicitly requires approval
+            if (data.requiresApproval === true && data.approvalRequestId && data.approvalToken) {
+              const initialRemaining =
+                typeof data.remainingSeconds === 'number'
+                  ? Math.max(0, data.remainingSeconds)
+                  : data.approvalExpiresAt
+                    ? Math.max(0, Math.ceil((new Date(data.approvalExpiresAt).getTime() - Date.now()) / 1000))
+                    : 120;
+
+              pendingPasswordRef.current = password;
+              setPendingApproval({
+                requestId: String(data.approvalRequestId),
+                approvalToken: String(data.approvalToken),
+                expiresAt: data.approvalExpiresAt || '',
+                remainingSeconds: initialRemaining,
+                approvalBaseUrl: candidate,
+                cleanId,
+              });
+              return;
             }
 
-            let contact = extractContactNumber(data);
-            let firstName = data.firstName || '';
-            let middleName = data.middleName || '';
-            let lastName = data.lastName || '';
-            let suffix = data.suffix || '';
-            let fullName = data.fullName || data.userName || '';
-
-            // Only probe /api/Auth/me during onboarding (isPasswordChanged === false) when profile fields are missing
-            const authToken = data.accessToken || data.token;
-            if (data.isPasswordChanged === false && (!contact || !firstName || !lastName) && authToken) {
-              try {
-                const meRes = await fetch(`${candidate}/api/Auth/me`, {
-                  signal: abortController.signal,
-                  headers: {
-                    Authorization: `Bearer ${authToken}`,
-                  },
-                });
-                if (meRes.ok) {
-                  const meRaw = await meRes.json();
-                  const meData = meRaw?.data || meRaw;
-                  if (meData) {
-                    contact = contact || extractContactNumber(meData);
-                    firstName = firstName || meData.firstName || '';
-                    middleName = middleName || meData.middleName || '';
-                    lastName = lastName || meData.lastName || '';
-                    suffix = suffix || meData.suffix || '';
-                    fullName = fullName || meData.fullName || `${firstName} ${lastName}`.trim();
-                  }
-                }
-              } catch (e) {
-                console.warn('Could not probe /api/Auth/me for STARS user:', e);
-              }
-            }
-
-            const normalizedContact = normalizePhMobile(
-              contact || data.contactNumber || data.mobileNumber || data.phoneNumber || data.phone || ''
-            );
-
-            profileData = {
-              firstName,
-              middleName,
-              lastName,
-              suffix,
-              contactNumber: normalizedContact,
-              employeeId: cleanId,
-              fullName: fullName || cleanId,
-            };
-
-            const systemTokens: NonNullable<AuthSession['systemTokens']> = {
-              stars: {
-                token: data.accessToken || data.token || '',
-                refreshToken: data.refreshToken || '',
-                role: data.role || 'Staff',
-              },
-            };
-
-            const COMPANION_AUTH_TIMEOUT_MS = 4000;
-
-            const fetchWithTimeout = async (url: string, init: RequestInit): Promise<Response> => {
-              const timeoutController = new AbortController();
-              const onParentAbort = () => timeoutController.abort();
-              abortController.signal.addEventListener('abort', onParentAbort, { once: true });
-              const timer = setTimeout(() => timeoutController.abort(), COMPANION_AUTH_TIMEOUT_MS);
-              try {
-                return await fetch(url, { ...init, signal: timeoutController.signal });
-              } finally {
-                clearTimeout(timer);
-                abortController.signal.removeEventListener('abort', onParentAbort);
-              }
-            };
-
-            const authenticateCompanionDms = async () => {
-              const dmsCandidates = getBackendCandidates('dms');
-              for (const candidate of dmsCandidates) {
-                try {
-                  const dmsRes = await fetchWithTimeout(`${candidate}/api/auth/login`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                      employeeId: cleanId,
-                      username: cleanId,
-                      identifier: cleanId,
-                      password,
-                    }),
-                  });
-                  const rawDms = await dmsRes.json().catch(() => null);
-                  let dmsToken = rawDms?.token;
-                  let dmsRefreshToken = rawDms?.refreshToken || '';
-                  let dmsRole = rawDms?.role;
-
-                  if (!dmsToken && (data.accessToken || data.token)) {
-                    try {
-                      const ssoRes = await fetchWithTimeout(`${candidate}/api/auth/sso-exchange`, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ token: data.accessToken || data.token }),
-                      });
-                      const ssoData = await ssoRes.json().catch(() => null);
-                      if (ssoData?.token) {
-                        dmsToken = ssoData.token;
-                        dmsRefreshToken = ssoData.refreshToken || '';
-                        dmsRole = ssoData.role;
-                      }
-                    } catch {
-                      // ignore
-                    }
-                  }
-
-                  if (dmsToken) {
-                    const claims = parseJwtPayload(dmsToken);
-                    if (claims) {
-                      dmsRole = dmsRole || claims['http://schemas.microsoft.com/ws/2008/06/identity/claims/role'] || claims.role;
-                    }
-                    return {
-                      token: dmsToken,
-                      refreshToken: dmsRefreshToken,
-                      role: dmsRole,
-                    };
-                  }
-                } catch (dmsErr) {
-                  console.warn('Could not authenticate simultaneously with DMS:', dmsErr);
-                }
-              }
-              return null;
-            };
-
-            const authenticateCompanionFoms = async () => {
-              const fomsCandidates = getBackendCandidates('foms');
-              for (const candidate of fomsCandidates) {
-                try {
-                  const fomsRes = await fetchWithTimeout(`${candidate}/api/auth/login`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                      employeeId: cleanId,
-                      employeeNumber: cleanId,
-                      username: cleanId,
-                      identifier: cleanId,
-                      password,
-                    }),
-                  });
-                  const rawFoms = await fomsRes.json().catch(() => null);
-                  const fomsData = rawFoms?.data || rawFoms;
-                  let fToken = fomsData?.accessToken || fomsData?.tokens?.accessToken || fomsData?.token;
-                  let fRefreshToken = fomsData?.refreshToken || fomsData?.tokens?.refreshToken || '';
-                  let fRole = fomsData?.role || fomsData?.user?.role;
-
-                  if (!fToken && (data.accessToken || data.token)) {
-                    try {
-                      const ssoRes = await fetchWithTimeout(`${candidate}/api/auth/sso-exchange`, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ token: data.accessToken || data.token }),
-                      });
-                      const ssoData = await ssoRes.json().catch(() => null);
-                      const unwrapped = ssoData?.data || ssoData;
-                      if (unwrapped?.accessToken || unwrapped?.token) {
-                        fToken = unwrapped.accessToken || unwrapped.token;
-                        fRefreshToken = unwrapped.refreshToken || '';
-                        fRole = unwrapped.role || unwrapped.user?.role;
-                      }
-                    } catch {
-                      // ignore
-                    }
-                  }
-
-                  if (fToken) {
-                    return {
-                      token: fToken,
-                      refreshToken: fRefreshToken,
-                      role: fRole,
-                    };
-                  }
-                } catch (fomsErr) {
-                  console.warn('Could not authenticate simultaneously with FOMS:', fomsErr);
-                }
-              }
-              return null;
-            };
-
-            // Companion Authentication: Execute authorized DMS/FOMS auth concurrently with bounded timeout
-            const companionTasks: Array<Promise<void>> = [];
-            if (allowedList.includes('DMS')) {
-              companionTasks.push(
-                authenticateCompanionDms().then((res) => {
-                  if (res) systemTokens.dms = res;
-                })
-              );
-            }
-            if (allowedList.includes('FOMS')) {
-              companionTasks.push(
-                authenticateCompanionFoms().then((res) => {
-                  if (res) systemTokens.foms = res;
-                })
-              );
-            }
-            if (companionTasks.length > 0) {
-              await Promise.allSettled(companionTasks);
-            }
-
-            sessionPayload = {
-              authToken: data.accessToken || data.token || '',
-              refreshToken: data.refreshToken || '',
-              userRole: data.role || 'Staff',
-              employeeId: cleanId,
-              employeeName: fullName || cleanId,
-              allowedSystems: allowedList,
-              contactNumber: normalizedContact,
-              systemTokens,
-            };
-            break;
+            await completeStarsLogin(data, candidate, cleanId, password, abortController);
+            return;
           } else if (rawStars?.message) {
             failureReason = rawStars.message;
             break;
@@ -643,58 +911,14 @@ export default function LoginPage() {
         return;
       }
 
-      // Authentication Successful
-      resetRateLimit(cleanId);
-      if (rememberMe) {
-        localStorage.setItem(REMEMBER_ME_KEY, 'true');
-        localStorage.setItem(REMEMBERED_ID_KEY, cleanId);
-      } else {
-        localStorage.removeItem(REMEMBER_ME_KEY);
-        localStorage.removeItem(REMEMBERED_ID_KEY);
-      }
-
-      saveAuthSession(sessionPayload);
-
-      // Check if Onboarding is required (temporary password not yet changed)
-      if (isPasswordChanged === false && !isSuperAdmin(cleanId)) {
-        if (profileData) {
-          try {
-            sessionStorage.setItem('onboarding_profile', JSON.stringify(profileData));
-          } catch {
-            // ignore
-          }
-        }
-        startTransition(() => {
-          const contactQuery = profileData?.contactNumber ? `&contactNumber=${encodeURIComponent(profileData.contactNumber)}` : '';
-          const firstQuery = profileData?.firstName ? `&firstName=${encodeURIComponent(profileData.firstName)}` : '';
-          const lastQuery = profileData?.lastName ? `&lastName=${encodeURIComponent(profileData.lastName)}` : '';
-          navigate(`/onboarding?employeeId=${encodeURIComponent(cleanId)}${contactQuery}${firstQuery}${lastQuery}`, {
-            state: { profile: profileData },
-          });
-        });
-        return;
-      }
-
-      // Check if Privacy Agreement is required
-      if (hasAcceptedTerms === false) {
-        startTransition(() => {
-          navigate(`/privacy-notice?employeeId=${encodeURIComponent(cleanId)}`);
-        });
-        return;
-      }
-
-      // Check single-system vs multi-system access
-      const singleSubsystem = getPrimarySubsystem(sessionPayload);
-      if (singleSubsystem && !isSuperAdmin(cleanId)) {
-        // Account has authorization for strictly ONE system: bypass the portal and enter dashboard immediately
-        redirectToSubsystem(singleSubsystem, sessionPayload);
-        return;
-      }
-
-      // Fully onboarded multi-system user (or superadmin 0000): Navigate to Central Landing Page (/portal)
-      startTransition(() => {
-        navigate('/portal');
-      });
+      // Authentication Successful (DMS/FOMS fallback path)
+      finalizeAuthenticatedSession(
+        sessionPayload,
+        cleanId,
+        isPasswordChanged,
+        hasAcceptedTerms,
+        profileData
+      );
     } catch (err: unknown) {
       if ((err as Error)?.name === 'AbortError') return;
       console.error('Login error:', err);
@@ -705,245 +929,217 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="login-page-container">
-      {/* ── TOP NAV BAR ── */}
-      <header className="speedex-system-header">
-        <div className="speedex-header-inner">
-          <a
-            href="/"
-            className="speedex-header-brand"
-            title="Speedex Public Portal"
-            onClick={(e) => {
-              e.preventDefault();
-              navigate('/');
-            }}
-          >
-            <img src="/logo.png" alt="Speedex Logo" className="speedex-nav-logo" />
-          </a>
-          <nav className="speedex-nav-links" aria-label="Speedex System Navigation">
-            <a
-              href="/"
-              className="speedex-nav-link speedex-nav-link-public"
-              title="Back to Home"
-              onClick={(e) => {
-                e.preventDefault();
-                navigate('/');
-              }}
-            >
-              <Home size={14} />
-              <span>Back to Home</span>
-            </a>
-          </nav>
-        </div>
-      </header>
+    <>
+      <AuthHeroLayout>
+        {pendingApproval ? (
+          <div className="approval-waiting-view" role="status" aria-live="polite">
+            <div className="approval-badge">
+              <ShieldCheck size={14} />
+              <span>DEVICE VERIFICATION</span>
+            </div>
 
-      {/* ── UNIFIED 2-COLUMN LOGIN CARD ── */}
-      <main className="login-page-main">
-        <div className="login-unified-card">
-          {/* LEFT COLUMN: AUTHENTICATION FORM */}
-          <div className="login-card-form">
+            <div className="approval-spinner-box" aria-hidden="true">
+              <div className="approval-spinner-ring">
+                <Loader2 size={28} className="spinner" />
+              </div>
+            </div>
+
+            <h1 className="card-title login-hero-title approval-title">
+              Waiting for <span className="login-hero-title-accent">Confirmation</span>
+            </h1>
+            <p className="card-subtitle login-hero-subtitle approval-subtitle">
+              Check your active signed-in device and approve this login request.
+            </p>
+
+            <div className="approval-timer-bar">
+              <span>Request expires in</span>
+              <strong>{pendingApproval.remainingSeconds}s</strong>
+            </div>
+
+            <button
+              type="button"
+              className="approval-cancel-btn"
+              onClick={handleCancelApproval}
+              disabled={isCancellingApproval}
+            >
+              <ArrowLeft size={16} />
+              <span>Cancel &amp; Back to Login</span>
+            </button>
+          </div>
+        ) : (
+          <>
             <div className="card-header">
-              <h1 className="card-title">Welcome Back</h1>
-              <p className="card-subtitle">
-                Sign in with your employee credentials to continue.
+              <h1 className="card-title login-hero-title">
+                Welcome <span className="login-hero-title-accent">Back</span>
+              </h1>
+              <p className="card-subtitle login-hero-subtitle">
+                Sign in with your <strong>Speedex</strong> employee credentials to continue.
               </p>
             </div>
 
-            {/* Unified Alert Banner Slot (Replaces instead of stacking) */}
-            {lockoutSeconds > 0 ? (
-              <div className="alert-banner warning">
-                <RefreshCw size={18} className="spinner" />
-                <div>
-                  <strong>Rate Limit Active:</strong> Please wait {lockoutSeconds} seconds before submitting your next attempt.
-                </div>
-              </div>
-            ) : errorMessage ? (
-              <div className="alert-banner danger">
-                <AlertTriangle size={18} />
-                <div>{errorMessage}</div>
-              </div>
-            ) : bannerAlert ? (
-              <div className={`alert-banner ${bannerAlert.type}`}>
-                {bannerAlert.type === 'warning' && <AlertTriangle size={18} />}
-                {bannerAlert.type === 'success' && <CheckCircle size={18} />}
-                <div>{bannerAlert.message}</div>
-              </div>
-            ) : null}
+        {/* Unified Alert Banner Slot (Replaces instead of stacking) */}
+        {lockoutSeconds > 0 ? (
+          <div className="alert-banner warning">
+            <RefreshCw size={18} className="spinner" />
+            <div>
+              <strong>Rate Limit Active:</strong> Please wait {lockoutSeconds} seconds before submitting your next attempt.
+            </div>
+          </div>
+        ) : errorMessage ? (
+          <div className="alert-banner danger">
+            <AlertTriangle size={18} />
+            <div>{errorMessage}</div>
+          </div>
+        ) : bannerAlert ? (
+          <div className={`alert-banner ${bannerAlert.type}`}>
+            {bannerAlert.type === 'warning' && <AlertTriangle size={18} />}
+            {bannerAlert.type === 'success' && <CheckCircle size={18} />}
+            <div>{bannerAlert.message}</div>
+          </div>
+        ) : null}
 
-            <form className="login-form" onSubmit={handleSubmit} noValidate>
-              {/* Employee ID */}
-              <div className="field-group">
-                <label htmlFor="employee-id" className="field-label">
-                  Employee ID <span style={{ color: '#E31A1A' }}>*</span>
-                </label>
-                <div className="field-wrapper">
-                  <span className="field-icon">
-                    <User size={16} />
-                  </span>
-                  <input
-                    id="employee-id"
-                    type="text"
-                    className="field-input"
-                    placeholder="Enter your Employee ID"
-                    value={employeeId}
-                    onChange={(e) => {
-                      setEmployeeId(e.target.value);
-                      if (errorMessage) setErrorMessage(null);
-                    }}
-                    disabled={isSubmitting || lockoutSeconds > 0}
-                    autoComplete="username"
-                    required
-                  />
-                </div>
-              </div>
-
-              {/* Password */}
-              <div className="field-group">
-                <label htmlFor="password-input" className="field-label">
-                  Password <span style={{ color: '#E31A1A' }}>*</span>
-                </label>
-                <div className="field-wrapper">
-                  <span className="field-icon">
-                    <Lock size={16} />
-                  </span>
-                  <input
-                    id="password-input"
-                    type={showPassword ? 'text' : 'password'}
-                    className="field-input"
-                    placeholder="Enter your password"
-                    value={password}
-                    onChange={(e) => {
-                      setPassword(e.target.value);
-                      if (errorMessage) setErrorMessage(null);
-                    }}
-                    disabled={isSubmitting || lockoutSeconds > 0}
-                    autoComplete="current-password"
-                    required
-                  />
-                  <button
-                    type="button"
-                    className="toggle-pw"
-                    onClick={() => setShowPassword(!showPassword)}
-                    tabIndex={-1}
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  >
-                    {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                  </button>
-                </div>
-              </div>
-
-              {/* Remember Me and Forgot Password Form Options */}
-              <div className="login-form-options">
-                <label className="remember-me-label">
-                  <input
-                    type="checkbox"
-                    className="remember-me-checkbox"
-                    checked={rememberMe}
-                    onChange={(e) => {
-                      const checked = e.target.checked;
-                      setRememberMe(checked);
-                      if (!checked) {
-                        localStorage.removeItem(REMEMBER_ME_KEY);
-                        localStorage.removeItem(REMEMBERED_ID_KEY);
-                      }
-                    }}
-                    disabled={isSubmitting || lockoutSeconds > 0}
-                  />
-                  <span>Remember me</span>
-                </label>
-                <button
-                  type="button"
-                  className="forgot-password-link"
-                  onClick={() => {
-                    const idQuery = employeeId.trim() ? `?id=${encodeURIComponent(employeeId.trim())}` : '';
-                    navigate(`/forgot-password${idQuery}`);
-                  }}
-                  disabled={isSubmitting}
-                >
-                  Forgot password?
-                </button>
-              </div>
-
-              {/* Submit Button */}
-              <button
-                type="submit"
-                className="submit-btn"
+        <form className="login-form" onSubmit={handleSubmit} noValidate>
+          {/* Employee ID */}
+          <div className="field-group">
+            <label htmlFor="employee-id" className="field-label">
+              Employee ID <span className="login-req-star">*</span>
+            </label>
+            <div className="field-wrapper">
+              <span className="field-icon">
+                <User size={17} />
+              </span>
+              <input
+                id="employee-id"
+                type="text"
+                className="field-input"
+                placeholder="Enter your Employee ID"
+                value={employeeId}
+                onChange={(e) => {
+                  setEmployeeId(e.target.value);
+                  if (errorMessage) setErrorMessage(null);
+                }}
                 disabled={isSubmitting || lockoutSeconds > 0}
-              >
-                {isSubmitting ? (
-                  <>
-                    <Loader2 size={18} className="spinner" />
-                    <span>Authenticating...</span>
-                  </>
-                ) : lockoutSeconds > 0 ? (
-                  <span>Locked ({lockoutSeconds}s)</span>
-                ) : (
-                  <>
-                    <span>Sign In to Speedex</span>
-                    <ArrowRight size={18} />
-                  </>
-                )}
-              </button>
-            </form>
-
-            {/* Legal Notice / Terms & Privacy Links */}
-            <div className="login-legal-notice">
-              <span>By signing in, you understand and agree to the Speedex</span>{' '}
-              <button
-                type="button"
-                className="legal-notice-btn"
-                onClick={() => setLegalModalType('terms')}
-              >
-                Terms of Use
-              </button>
-              {' '}and{' '}
-              <button
-                type="button"
-                className="legal-notice-btn"
-                onClick={() => setLegalModalType('privacy')}
-              >
-                Privacy Statement
-              </button>
-              .
+                autoComplete="username"
+                required
+              />
             </div>
-
-            <footer className="login-footer">
-              <p className="login-footer-copy">
-                © 2026 <span className="login-footer-company">Speedex Courier &amp; Forwarder, Inc.</span> · All rights reserved.
-              </p>
-            </footer>
           </div>
 
-          {/* RIGHT COLUMN: #ROADTO30 SPEEDEX TEAM ILLUSTRATION (Starkfest Inspo) */}
-          <div className="login-card-visual" aria-hidden="true">
-            <img
-              src="/login-background.jpg"
-              alt="Speedex 30 Years Team"
-              className="login-visual-img"
-            />
-            {/* Subtle color grading tint overlay (Navy / Teal harmonious blend) */}
-            <div className="login-visual-color-grade" />
+          {/* Password */}
+          <div className="field-group">
+            <label htmlFor="password-input" className="field-label">
+              Password <span className="login-req-star">*</span>
+            </label>
+            <div className="field-wrapper">
+              <span className="field-icon">
+                <Lock size={17} />
+              </span>
+              <input
+                id="password-input"
+                type={showPassword ? 'text' : 'password'}
+                className="field-input"
+                placeholder="Enter your password"
+                value={password}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  if (errorMessage) setErrorMessage(null);
+                }}
+                disabled={isSubmitting || lockoutSeconds > 0}
+                autoComplete="current-password"
+                required
+              />
+              <button
+                type="button"
+                className="toggle-pw"
+                onClick={() => setShowPassword(!showPassword)}
+                tabIndex={-1}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+              >
+                {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+              </button>
+            </div>
+          </div>
 
-            {/* Soft gradient feather along the crescent curve */}
-            <div className="login-visual-curve-feather" />
-
-            {/* Organic convex crescent curve (Starkfest Inspo SVG) */}
-            <svg
-              className="login-visual-curve"
-              viewBox="0 0 40 500"
-              preserveAspectRatio="none"
-              aria-hidden="true"
+          {/* Remember Me and Forgot Password Form Options */}
+          <div className="login-form-options">
+            <label className="remember-me-label">
+              <input
+                type="checkbox"
+                className="remember-me-checkbox"
+                checked={rememberMe}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setRememberMe(checked);
+                  if (!checked) {
+                    localStorage.removeItem(REMEMBER_ME_KEY);
+                    localStorage.removeItem(REMEMBERED_ID_KEY);
+                  }
+                }}
+                disabled={isSubmitting || lockoutSeconds > 0}
+              />
+              <span>Remember me</span>
+            </label>
+            <button
+              type="button"
+              className="forgot-password-link"
+              onClick={() => {
+                const idQuery = employeeId.trim() ? `?id=${encodeURIComponent(employeeId.trim())}` : '';
+                navigate(`/forgot-password${idQuery}`);
+              }}
+              disabled={isSubmitting}
             >
-              <path d="M0,0 Q40,250 0,500 L0,0 Z" fill="#ffffff" />
-            </svg>
-
-            {/* Subtle artist credit */}
-            <span className="login-visual-credit" aria-label="Illustration credit">
-              Illustrated by: riya
-            </span>
+              Forgot password?
+            </button>
           </div>
+
+          {/* Submit Button */}
+          <button
+            type="submit"
+            className="submit-btn login-hero-submit"
+            disabled={isSubmitting || lockoutSeconds > 0}
+          >
+            {isSubmitting ? (
+              <>
+                <Loader2 size={18} className="spinner" />
+                <span>Authenticating...</span>
+              </>
+            ) : lockoutSeconds > 0 ? (
+              <span>Locked ({lockoutSeconds}s)</span>
+            ) : (
+              <>
+                <span>Sign In to Speedex</span>
+                <ArrowRight size={18} />
+              </>
+            )}
+          </button>
+        </form>
+
+        {/* Legal Notice / Terms & Privacy Links */}
+        <div className="login-legal-divider" aria-hidden="true">
+          <span />
         </div>
-      </main>
+        <div className="login-legal-notice">
+          <span>By signing in, you understand and agree to the Speedex</span>{' '}
+          <button
+            type="button"
+            className="legal-notice-btn"
+            onClick={() => setLegalModalType('terms')}
+          >
+            Terms of Use
+          </button>
+          {' '}and{' '}
+          <button
+            type="button"
+            className="legal-notice-btn"
+            onClick={() => setLegalModalType('privacy')}
+          >
+            Privacy Statement
+          </button>
+          .
+        </div>
+          </>
+        )}
+      </AuthHeroLayout>
 
       {/* ── LEGAL DOCUMENT MODAL (Terms of Use / Privacy Statement) ── */}
       <LegalDocumentModal
@@ -952,6 +1148,6 @@ export default function LoginPage() {
         onClose={() => setLegalModalType(null)}
         onSwitchType={(type) => setLegalModalType(type)}
       />
-    </div>
+    </>
   );
 }
