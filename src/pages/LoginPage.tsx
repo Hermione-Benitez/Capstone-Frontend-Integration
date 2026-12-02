@@ -721,6 +721,7 @@ export default function LoginPage() {
       const starsCentralTerminated = isTerminalAccountState(failureReason);
 
       // 2. Fallback: Authenticate via DMS for legacy accounts not yet synced
+      let dmsServerUnavailable = false;
       if (!authSuccess && !starsCentralTerminated) {
         const dmsCandidates = getBackendCandidates('dms');
         for (const candidate of dmsCandidates) {
@@ -736,6 +737,11 @@ export default function LoginPage() {
               }),
               signal: abortController.signal,
             });
+
+            if (dmsRes.status >= 500) {
+              dmsServerUnavailable = true;
+              continue;
+            }
 
             const rawDms = await dmsRes.json().catch(() => null);
 
@@ -804,6 +810,7 @@ export default function LoginPage() {
             }
           } catch (err: unknown) {
             if ((err as Error)?.name === 'AbortError') return;
+            dmsServerUnavailable = true;
             console.warn(`DMS fallback auth check error on ${candidate}:`, err);
           }
         }
@@ -888,6 +895,11 @@ export default function LoginPage() {
           failureReason.toLowerCase().includes('inactive')
         ) {
           setErrorMessage(failureReason);
+          return;
+        }
+
+        if (dmsServerUnavailable) {
+          setErrorMessage('Delivery Management System is temporarily unavailable. Please try again in a moment.');
           return;
         }
 
