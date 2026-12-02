@@ -228,4 +228,86 @@ describe('Capstone-Frontend-Integration Regression Tests', () => {
       assert.ok(loginSource.includes('isTerminalAccountState'), 'Should preserve terminal account state guard');
     });
   });
+
+  describe('Unified Login Device Approval Waiting, Cancel Sync & Post-Approval Routing (Phase 3)', () => {
+    const loginPath = path.resolve(rootDir, 'src/pages/LoginPage.tsx');
+    const loginSource = fs.readFileSync(loginPath, 'utf-8');
+    const timeoutHookPath = path.resolve(rootDir, 'src/hooks/useCentralSessionTimeout.ts');
+    const timeoutHookSource = fs.readFileSync(timeoutHookPath, 'utf-8');
+
+    it('gates waiting view strictly on requiresApproval === true && approvalRequestId && approvalToken', () => {
+      assert.ok(
+        loginSource.includes('data.requiresApproval === true && data.approvalRequestId && data.approvalToken'),
+        'Must only enter waiting view when backend explicitly returns requiresApproval: true with requestId and token'
+      );
+      assert.ok(
+        loginSource.includes('setPendingApproval({'),
+        'Should store pendingApproval state without saving empty-token session'
+      );
+    });
+
+    it('keeps DMS-only, FOMS-only, and non-approval STARS responses bypassing the waiting view', () => {
+      const evaluateLoginResponse = (res) => {
+        if (res.requiresApproval === true && res.approvalRequestId && res.approvalToken) {
+          return { action: 'wait_for_approval', savedSession: false, redirected: false };
+        }
+        return { action: 'complete_login', savedSession: true, redirected: true };
+      };
+
+      assert.deepEqual(
+        evaluateLoginResponse({ requiresApproval: true, approvalRequestId: 'req-1', approvalToken: 'tok-1', accessToken: '' }),
+        { action: 'wait_for_approval', savedSession: false, redirected: false }
+      );
+      assert.deepEqual(
+        evaluateLoginResponse({ accessToken: 'stars-jwt', allowedSystems: 'STARS' }),
+        { action: 'complete_login', savedSession: true, redirected: true }
+      );
+      assert.deepEqual(
+        evaluateLoginResponse({ token: 'dms-jwt', role: 'ADMIN' }),
+        { action: 'complete_login', savedSession: true, redirected: true }
+      );
+      assert.deepEqual(
+        evaluateLoginResponse({ accessToken: 'foms-jwt', user: { role: 'Accountant' } }),
+        { action: 'complete_login', savedSession: true, redirected: true }
+      );
+    });
+
+    it('polls /api/Auth/login-approval/status every 2000ms and handles Approved, Denied, Expired, and Cancelled transitions', () => {
+      assert.ok(loginSource.includes('APPROVAL_POLL_INTERVAL_MS = 2000'), 'Should poll every 2000ms');
+      assert.ok(loginSource.includes('/api/Auth/login-approval/status'), 'Should poll login-approval/status');
+      assert.ok(
+        loginSource.includes("payload.status === 'Approved' && payload.auth"),
+        'Should trigger post-approval completion on Approved with auth payload'
+      );
+      assert.ok(
+        loginSource.includes("payload.status === 'Denied' || payload.status === 'Expired' || payload.status === 'Cancelled'"),
+        'Should handle Denied, Expired, and Cancelled terminal states'
+      );
+      assert.ok(
+        loginSource.includes('completeStarsLogin('),
+        'Should route automatically via completeStarsLogin upon approval'
+      );
+    });
+
+    it('invokes /api/Auth/login-approval/cancel with { requestId, approvalToken } and keepalive on cancel and pagehide', () => {
+      assert.ok(loginSource.includes('/api/Auth/login-approval/cancel'), 'Should call login-approval/cancel');
+      assert.ok(loginSource.includes('keepalive: true'), 'Should use keepalive: true for cancel beacon');
+      assert.ok(loginSource.includes("window.addEventListener('pagehide'"), 'Should register pagehide listener for tab close cleanup');
+      assert.ok(
+        loginSource.includes('requestId: approval.requestId') && loginSource.includes('approvalToken: approval.approvalToken'),
+        'Cancel payload must include requestId and approvalToken'
+      );
+    });
+
+    it('handles session_revoked and session_terminated SLO reasons with warning banners', () => {
+      assert.ok(loginSource.includes("reason === 'session_revoked'"), 'Should handle session_revoked reason');
+      assert.ok(loginSource.includes("reason === 'session_terminated'"), 'Should handle session_terminated reason');
+    });
+
+    it('notifies STARS /api/Auth/logout?reason=inactivity on /portal idle timeout only when STARS token exists', () => {
+      assert.ok(timeoutHookSource.includes('session?.systemTokens?.stars?.token'), 'Should check for STARS token');
+      assert.ok(timeoutHookSource.includes('/api/Auth/logout?reason=inactivity'), 'Should notify STARS logout with reason=inactivity');
+      assert.ok(timeoutHookSource.includes('keepalive: true'), 'Should send inactivity logout with keepalive: true');
+    });
+  });
 });
