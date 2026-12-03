@@ -14,7 +14,6 @@ import {
   normalizeEmployeeId,
   type AuthSession,
 } from '../utils/auth';
-import { checkRateLimit } from '../utils/rateLimiter';
 import { useCentralSessionTimeout } from '../hooks/useCentralSessionTimeout';
 
 export const PortalPage: React.FC = () => {
@@ -154,23 +153,7 @@ export const PortalPage: React.FC = () => {
       return;
     }
 
-    // 3. Ensure account is not locked out
-    const lockStatus = checkRateLimit(currentSession.employeeId);
-    if (lockStatus.isLocked) {
-      clearAuthSession();
-      setIsCheckingAuth(false);
-      navigate(`/locked-account?employeeId=${encodeURIComponent(currentSession.employeeId)}`, {
-        state: {
-          employeeId: currentSession.employeeId,
-          remainingSeconds: lockStatus.remainingSeconds,
-          lockedUntil: lockStatus.lockedUntil,
-        },
-        replace: true,
-      });
-      return;
-    }
-
-    // 4. Handle Subsystem Return (Logout) vs Portal Landing Logic
+    // 3. Handle Subsystem Return (Logout) vs Portal Landing Logic
     const singleSubsystem = getPrimarySubsystem(currentSession);
     const isSingleSystem = !!singleSubsystem && !isSuperAdmin(currentSession.employeeId);
 
