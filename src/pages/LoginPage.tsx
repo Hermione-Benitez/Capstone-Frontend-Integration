@@ -25,7 +25,13 @@ import {
   isSuperAdmin,
   type AuthSession,
 } from '../utils/auth';
-import { saveLockoutContext, clearLockoutContext, parseRetryAfterSeconds } from '../utils/rateLimiter';
+import {
+  saveLockoutContext,
+  clearLockoutContext,
+  parseRetryAfterSeconds,
+  isTerminalAccountState,
+  isStarsAttemptWarning,
+} from '../utils/rateLimiter';
 import { prewarmBackend, getActiveBackendUrl, getBackendCandidates } from '../utils/loadBalancer';
 import LegalDocumentModal, { type LegalDocType } from '../components/LegalDocumentModal';
 import AuthHeroLayout from '../components/AuthHeroLayout';
@@ -702,25 +708,19 @@ export default function LoginPage() {
       }
 
       // Check whether STARS central identity returned an explicit terminal account status
-      // (deactivated, inactive, locked). If STARS says the account is deactivated or locked,
-      // fallback to companion systems (DMS/FOMS) MUST NOT be attempted.
-      const isTerminalAccountState = (reason: string) => {
-        const lower = reason.toLowerCase();
-        return (
-          lower.includes('deactivated') ||
-          lower.includes('inactive') ||
-          lower.includes('locked') ||
-          lower.includes('lockout') ||
-          lower.includes('archived') ||
-          lower.includes('on leave') ||
-          lower.includes('onleave')
-        );
-      };
+      // (deactivated, inactive, locked) or a STARS-recognized failure (remaining-attempt warning,
+      // pending email verification, or missing access permissions). In those cases, fallback to
+      // companion systems (DMS/FOMS) MUST NOT be attempted.
       const starsCentralTerminated = isTerminalAccountState(failureReason);
+      const starsRecognizedFailure =
+        starsCentralTerminated ||
+        isStarsAttemptWarning(failureReason) ||
+        failureReason.toLowerCase().includes('pending email verification') ||
+        failureReason.toLowerCase().includes('does not have access permissions');
 
       // 2. Fallback: Authenticate via DMS for legacy accounts not yet synced
       let dmsServerUnavailable = false;
-      if (!authSuccess && !starsCentralTerminated) {
+      if (!authSuccess && !starsRecognizedFailure) {
         const dmsCandidates = getBackendCandidates('dms');
         for (const candidate of dmsCandidates) {
           try {
@@ -816,8 +816,8 @@ export default function LoginPage() {
 
       // 3. Fallback: Authenticate via FOMS for legacy accounts not yet synced
       // NOTE: Even if DMS returned an error for this ID, EMP-* IDs exist in both DMS and FOMS.
-      // Therefore FOMS must still be evaluated unless STARS explicitly terminated the account.
-      if (!authSuccess && !starsCentralTerminated) {
+      // Therefore FOMS must still be evaluated unless STARS explicitly terminated or recognized the failure.
+      if (!authSuccess && !starsRecognizedFailure) {
         const fomsCandidates = getBackendCandidates('foms');
         for (const candidate of fomsCandidates) {
           try {

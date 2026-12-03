@@ -30,6 +30,38 @@ export interface LockoutContext {
 }
 
 /**
+ * Returns true when the server-returned failure message is a non-terminal
+ * STARS remaining-attempt credential warning (e.g., "Invalid credentials. 2 attempt(s) remaining.").
+ */
+export function isStarsAttemptWarning(reason?: string | null): boolean {
+  if (!reason) return false;
+  return /attempt(?:\(s\)|s)?\s+remaining/i.test(reason);
+}
+
+/**
+ * Returns true only for genuine terminal account restriction states
+ * (deactivated, inactive, archived, on leave, or locked out).
+ * Explicitly excludes non-terminal remaining-attempt warnings.
+ */
+export function isTerminalAccountState(reason?: string | null): boolean {
+  if (!reason || isStarsAttemptWarning(reason)) return false;
+  const lower = reason.toLowerCase();
+  return (
+    lower.includes('deactivated') ||
+    lower.includes('inactive') ||
+    lower.includes('archived') ||
+    lower.includes('on leave') ||
+    lower.includes('onleave') ||
+    lower.includes('has been locked') ||
+    lower.includes('account is locked') ||
+    lower.includes('account locked') ||
+    lower.includes('locked due to') ||
+    lower.includes('locked after') ||
+    lower.includes('locked out')
+  );
+}
+
+/**
  * Classifies a server-returned lockout/restriction reason into STARS-aligned
  * categories and user-facing copy.
  */
@@ -39,6 +71,7 @@ export function classifyLockoutReason(reason?: string | null): LockoutClassifica
   if (
     lower.includes('3 consecutive') ||
     lower.includes('failed login') ||
+    lower.includes('attempt(s)') ||
     lower.includes('attempts') ||
     lower.includes('too many')
   ) {
