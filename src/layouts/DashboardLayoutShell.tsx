@@ -4,7 +4,6 @@ import Sidebar from '../components/Sidebar';
 import GlobalHeader from '../components/GlobalHeader';
 import { ADMIN_PROFILE, SYSTEMS_LIST } from '../data/mockData';
 import { getStoredAuthSession, clearAuthSession, getAvatarInitials, isSubsystemAllowed } from '../utils/auth';
-import { checkRateLimit } from '../utils/rateLimiter';
 
 export const DashboardLayoutShell: React.FC = () => {
   const navigate = useNavigate();
@@ -16,20 +15,6 @@ export const DashboardLayoutShell: React.FC = () => {
 
   useEffect(() => {
     if (session?.employeeId) {
-      const lockStatus = checkRateLimit(session.employeeId);
-      if (lockStatus.isLocked) {
-        clearAuthSession();
-        navigate(`/locked-account?employeeId=${encodeURIComponent(session.employeeId)}`, {
-          state: {
-            employeeId: session.employeeId,
-            remainingSeconds: lockStatus.remainingSeconds,
-            lockedUntil: lockStatus.lockedUntil,
-          },
-          replace: true,
-        });
-        return;
-      }
-
       // Guard against directly navigating to an unauthorized subsystem dashboard
       if (!isSubsystemAllowed(currentSystem, session)) {
         navigate('/portal', { replace: true });

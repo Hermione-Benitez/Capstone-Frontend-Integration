@@ -1,299 +1,163 @@
 /**
- * Dual-Layer Security & Rate Limiting Engine for Central One-Login.
- * Tracks consecutive failed login attempts and initiates a strict 24-hour account lockout
- * after 5 consecutive failed attempts.
+ * Server-Authoritative Lockout Context & Classification Utilities.
+ *
+ * Account lockout enforcement (3 consecutive failed attempts, deactivation,
+ * on-leave, and archive states) lives on the backend (STARS / DMS / FOMS).
+ * This module only persists lightweight lockout display context in
+ * sessionStorage across page refreshes, classifies server-returned lockout
+ * reasons, and parses HTTP 429 Retry-After headers.
  */
 
-const STORAGE_KEY = 'speedex_rate_limit_records';
-const LAST_LOCKED_KEY = 'speedex_last_locked_employee_id';
+const LOCKOUT_CONTEXT_KEY = 'speedex_lockout_context';
 
-export const MAX_CONSECUTIVE_ATTEMPTS = 5;
-export const LOCKOUT_DURATION_MS = 24 * 60 * 60 * 1000; // 24 hours in milliseconds
-export const LOCKOUT_DURATION_SECONDS = 24 * 60 * 60; // 86,400 seconds
+export type LockoutCategory = 'failed' | 'leave' | 'deactivated' | 'archived';
 
-export interface RateLimitRecord {
-  attempts: number[]; // Timestamps of failed attempts
-  consecutiveFails: number; // Count of consecutive failed attempts
-  lockedUntil?: number; // Timestamp when 24h lockout ends
-  lockedAt?: number; // Timestamp when lockout was initiated
-  employeeId?: string; // Stored canonical identifier
+export interface LockoutClassification {
+  category: LockoutCategory;
+  badgeText: string;
+  eventTitle: string;
+  description: string;
+  explanationTitle: string;
+  explanationText: string;
+}
+
+export interface LockoutContext {
+  employeeId: string;
+  employeeName?: string;
   reason?: string;
+  sourceSystem?: string;
+  timestamp?: number;
 }
 
-export interface RateLimitStatus {
-  isLocked: boolean;
-  remainingSeconds: number;
-  attemptsLeft: number;
-  totalAttempts: number;
-  lockedUntil?: number;
-  lockedAt?: number;
-  employeeId?: string;
-}
+/**
+ * Classifies a server-returned lockout/restriction reason into STARS-aligned
+ * categories and user-facing copy.
+ */
+export function classifyLockoutReason(reason?: string | null): LockoutClassification {
+  const lower = (reason || '').toLowerCase();
 
-function getRecords(): Record<string, RateLimitRecord> {
-  if (typeof window === 'undefined') return {};
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? JSON.parse(raw) : {};
-  } catch {
-    return {};
+  if (
+    lower.includes('3 consecutive') ||
+    lower.includes('failed login') ||
+    lower.includes('attempts') ||
+    lower.includes('too many')
+  ) {
+    return {
+      category: 'failed',
+      badgeText: 'ACCOUNT LOCKED',
+      eventTitle: 'Too Many Failed Attempts',
+      description: 'Your account has been locked due to 3 consecutive failed login attempts.',
+      explanationTitle: 'Why was my account locked?',
+      explanationText:
+        'The system automatically locks accounts after 3 failed login attempts to prevent unauthorized access.',
+    };
   }
+
+  if (lower.includes('leave') || lower.includes('onleave')) {
+    return {
+      category: 'leave',
+      badgeText: 'ACCOUNT ON LEAVE',
+      eventTitle: 'Account On Leave',
+      description: 'Your account is currently on leave and cannot be accessed.',
+      explanationTitle: 'Why is my account restricted?',
+      explanationText:
+        'Access is restricted while your account is in leave status. Contact your administrator for emergency access.',
+    };
+  }
+
+  if (lower.includes('archived')) {
+    return {
+      category: 'archived',
+      badgeText: 'ACCOUNT ARCHIVED',
+      eventTitle: 'Account Archived',
+      description: 'Your account has been archived and can no longer be accessed.',
+      explanationTitle: 'Why is my account restricted?',
+      explanationText:
+        'Archived accounts are retained for record-keeping only. Please contact your Manager or administrator if you believe this is an error.',
+    };
+  }
+
+  return {
+    category: 'deactivated',
+    badgeText: 'ACCOUNT DEACTIVATED',
+    eventTitle: 'Account Deactivated',
+    description: 'Your account has been deactivated by a Manager.',
+    explanationTitle: 'Why was my account deactivated?',
+    explanationText:
+      'An administrator has manually deactivated your account. Please contact them directly for reactivation.',
+  };
 }
 
-function saveRecords(records: Record<string, RateLimitRecord>): void {
+/**
+ * Persists lockout display context in sessionStorage so refreshing /locked-account
+ * preserves employee details and reason.
+ */
+export function saveLockoutContext(context: LockoutContext): void {
   if (typeof window === 'undefined') return;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
+    const payload: LockoutContext = {
+      employeeId: (context.employeeId || '').trim(),
+      employeeName: context.employeeName?.trim() || undefined,
+      reason: context.reason?.trim() || undefined,
+      sourceSystem: context.sourceSystem?.trim() || undefined,
+      timestamp: context.timestamp ?? Date.now(),
+    };
+    sessionStorage.setItem(LOCKOUT_CONTEXT_KEY, JSON.stringify(payload));
   } catch {
-    // localStorage failure safeguard
+    // sessionStorage unavailable
   }
 }
 
-export function getLastLockedEmployeeId(): string {
-  if (typeof window === 'undefined') return '';
-  return localStorage.getItem(LAST_LOCKED_KEY) || '';
+/**
+ * Reads persisted lockout display context from sessionStorage.
+ */
+export function getLockoutContext(): LockoutContext | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = sessionStorage.getItem(LOCKOUT_CONTEXT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as LockoutContext;
+    if (!parsed || typeof parsed !== 'object') return null;
+    return parsed;
+  } catch {
+    return null;
+  }
 }
 
-export function setLastLockedEmployeeId(id: string): void {
+/**
+ * Clears persisted lockout display context from sessionStorage.
+ */
+export function clearLockoutContext(): void {
   if (typeof window === 'undefined') return;
-  if (!id) {
-    localStorage.removeItem(LAST_LOCKED_KEY);
-  } else {
-    localStorage.setItem(LAST_LOCKED_KEY, id.trim());
+  try {
+    sessionStorage.removeItem(LOCKOUT_CONTEXT_KEY);
+  } catch {
+    // sessionStorage unavailable
   }
 }
 
 /**
- * Checks if the identifier (e.g. employeeId or username) is currently locked out.
- * If 24 hours have elapsed since the lockout, the lock automatically expires.
+ * Parses an HTTP 429 Retry-After header (seconds or HTTP-date) into a positive
+ * integer number of seconds, falling back to `fallbackSeconds` (default 60).
  */
-export function checkRateLimit(identifier?: string): RateLimitStatus {
-  const targetId = (identifier || getLastLockedEmployeeId()).trim();
-  if (!targetId) {
-    return {
-      isLocked: false,
-      remainingSeconds: 0,
-      attemptsLeft: MAX_CONSECUTIVE_ATTEMPTS,
-      totalAttempts: 0,
-      employeeId: '',
-    };
+export function parseRetryAfterSeconds(
+  response?: Pick<Response, 'headers'> | null,
+  fallbackSeconds = 60
+): number {
+  const raw = response?.headers?.get?.('Retry-After');
+  if (!raw) return fallbackSeconds;
+
+  const trimmed = raw.trim();
+  if (/^\d+$/.test(trimmed)) {
+    const parsed = parseInt(trimmed, 10);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : fallbackSeconds;
   }
 
-  const key = targetId.toLowerCase();
-  const records = getRecords();
-  const record = records[key];
-
-  if (!record) {
-    return {
-      isLocked: false,
-      remainingSeconds: 0,
-      attemptsLeft: MAX_CONSECUTIVE_ATTEMPTS,
-      totalAttempts: 0,
-      employeeId: targetId,
-    };
+  const targetMs = Date.parse(trimmed);
+  if (Number.isFinite(targetMs)) {
+    const diffSeconds = Math.ceil((targetMs - Date.now()) / 1000);
+    return diffSeconds > 0 ? diffSeconds : fallbackSeconds;
   }
 
-  const now = Date.now();
-
-  // Check active lockout
-  if (record.lockedUntil && record.lockedUntil > now) {
-    const remainingSeconds = Math.ceil((record.lockedUntil - now) / 1000);
-    return {
-      isLocked: true,
-      remainingSeconds,
-      attemptsLeft: 0,
-      totalAttempts: record.consecutiveFails || MAX_CONSECUTIVE_ATTEMPTS,
-      lockedUntil: record.lockedUntil,
-      lockedAt: record.lockedAt,
-      employeeId: record.employeeId || targetId,
-    };
-  }
-
-  // If lockout timer expired (past 24 hours), clear lockout state
-  if (record.lockedUntil && record.lockedUntil <= now) {
-    delete record.lockedUntil;
-    delete record.lockedAt;
-    record.consecutiveFails = 0;
-    record.attempts = [];
-    records[key] = record;
-    saveRecords(records);
-    if (getLastLockedEmployeeId().toLowerCase() === key) {
-      setLastLockedEmployeeId('');
-    }
-  }
-
-  const consecutive = record.consecutiveFails || 0;
-  const attemptsLeft = Math.max(0, MAX_CONSECUTIVE_ATTEMPTS - consecutive);
-
-  return {
-    isLocked: false,
-    remainingSeconds: 0,
-    attemptsLeft,
-    totalAttempts: consecutive,
-    employeeId: record.employeeId || targetId,
-  };
-}
-
-/**
- * Records a failed credential attempt.
- * If 5 consecutive fails occur, locks the account for 24 hours.
- */
-export function recordFailedAttempt(identifier: string, reason?: string): RateLimitStatus {
-  if (!identifier) {
-    return {
-      isLocked: false,
-      remainingSeconds: 0,
-      attemptsLeft: MAX_CONSECUTIVE_ATTEMPTS,
-      totalAttempts: 0,
-    };
-  }
-
-  const rawId = identifier.trim();
-  const key = rawId.toLowerCase();
-  const records = getRecords();
-  const now = Date.now();
-
-  const record: RateLimitRecord = records[key] || {
-    attempts: [],
-    consecutiveFails: 0,
-  };
-
-  record.employeeId = rawId;
-
-  // If previous lockout expired, ensure fresh streak
-  if (record.lockedUntil && record.lockedUntil <= now) {
-    delete record.lockedUntil;
-    delete record.lockedAt;
-    record.consecutiveFails = 0;
-    record.attempts = [];
-  }
-
-  // Increment consecutive failed attempt
-  record.consecutiveFails = (record.consecutiveFails || 0) + 1;
-  record.attempts.push(now);
-
-  if (record.consecutiveFails >= MAX_CONSECUTIVE_ATTEMPTS) {
-    const lockedUntil = now + LOCKOUT_DURATION_MS;
-    record.lockedUntil = lockedUntil;
-    record.lockedAt = now;
-    record.reason = reason || 'Exceeded 5 consecutive failed login attempts';
-
-    records[key] = record;
-    saveRecords(records);
-    setLastLockedEmployeeId(rawId);
-
-    return {
-      isLocked: true,
-      remainingSeconds: LOCKOUT_DURATION_SECONDS,
-      attemptsLeft: 0,
-      totalAttempts: record.consecutiveFails,
-      lockedUntil,
-      lockedAt: now,
-      employeeId: rawId,
-    };
-  }
-
-  records[key] = record;
-  saveRecords(records);
-
-  const attemptsLeft = Math.max(0, MAX_CONSECUTIVE_ATTEMPTS - record.consecutiveFails);
-
-  return {
-    isLocked: false,
-    remainingSeconds: 0,
-    attemptsLeft,
-    totalAttempts: record.consecutiveFails,
-    employeeId: rawId,
-  };
-}
-
-/**
- * Manually or programmatically triggers a 24-hour lockout (e.g. server signals locked account).
- */
-export function forceLockAccount(
-  identifier: string,
-  durationMs: number = LOCKOUT_DURATION_MS,
-  reason?: string
-): RateLimitStatus {
-  if (!identifier) {
-    return {
-      isLocked: false,
-      remainingSeconds: 0,
-      attemptsLeft: MAX_CONSECUTIVE_ATTEMPTS,
-      totalAttempts: 0,
-    };
-  }
-
-  const rawId = identifier.trim();
-  const key = rawId.toLowerCase();
-  const records = getRecords();
-  const now = Date.now();
-
-  const record: RateLimitRecord = records[key] || {
-    attempts: [],
-    consecutiveFails: MAX_CONSECUTIVE_ATTEMPTS,
-  };
-
-  record.employeeId = rawId;
-  record.consecutiveFails = Math.max(record.consecutiveFails || 0, MAX_CONSECUTIVE_ATTEMPTS);
-  record.lockedUntil = now + durationMs;
-  record.lockedAt = now;
-  record.reason = reason || 'Security Lockout - Maximum consecutive login attempts exceeded';
-
-  records[key] = record;
-  saveRecords(records);
-  setLastLockedEmployeeId(rawId);
-
-  const remainingSeconds = Math.ceil(durationMs / 1000);
-
-  return {
-    isLocked: true,
-    remainingSeconds,
-    attemptsLeft: 0,
-    totalAttempts: record.consecutiveFails,
-    lockedUntil: record.lockedUntil,
-    lockedAt: now,
-    employeeId: rawId,
-  };
-}
-
-/**
- * Resets rate limit records upon successful authentication.
- */
-export function resetRateLimit(identifier: string): void {
-  if (!identifier) return;
-  const key = identifier.trim().toLowerCase();
-  const records = getRecords();
-  if (records[key]) {
-    delete records[key];
-    saveRecords(records);
-  }
-  if (getLastLockedEmployeeId().toLowerCase() === key) {
-    setLastLockedEmployeeId('');
-  }
-}
-
-/**
- * Unlocks an account manually (e.g. admin unlock, self-service reset).
- */
-export function unlockAccount(identifier: string): void {
-  resetRateLimit(identifier);
-}
-
-/**
- * Formats seconds into human-readable duration (e.g., "23h 59m 40s" or "24 hours").
- */
-export function formatRemainingTime(seconds: number): string {
-  if (seconds <= 0) return '0s';
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.floor((seconds % 3600) / 60);
-  const secs = seconds % 60;
-
-  if (hours > 0) {
-    return `${hours}h ${minutes}m ${secs}s`;
-  }
-  if (minutes > 0) {
-    return `${minutes}m ${secs}s`;
-  }
-  return `${secs}s`;
+  return fallbackSeconds;
 }

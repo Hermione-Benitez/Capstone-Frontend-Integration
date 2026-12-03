@@ -310,4 +310,45 @@ describe('Capstone-Frontend-Integration Regression Tests', () => {
       assert.ok(timeoutHookSource.includes('keepalive: true'), 'Should send inactivity logout with keepalive: true');
     });
   });
+
+  describe('Account Lockout Alignment & LockedAccountPage Redesign (Phase 4.2)', () => {
+    const rateLimiterPath = path.resolve(rootDir, 'src/utils/rateLimiter.ts');
+    const rateLimiterSource = fs.readFileSync(rateLimiterPath, 'utf-8');
+    const lockedPagePath = path.resolve(rootDir, 'src/pages/LockedAccountPage.tsx');
+    const lockedPageSource = fs.readFileSync(lockedPagePath, 'utf-8');
+    const loginPath = path.resolve(rootDir, 'src/pages/LoginPage.tsx');
+    const loginSource = fs.readFileSync(loginPath, 'utf-8');
+
+    it('classifies lockout reasons (failed/3 attempts, leave, deactivated, archived) in rateLimiter.ts', () => {
+      assert.ok(rateLimiterSource.includes('export function classifyLockoutReason('), 'Should export classifyLockoutReason');
+      assert.ok(rateLimiterSource.includes('3 consecutive failed login attempts'), 'Should reference 3 consecutive failed login attempts');
+      assert.ok(rateLimiterSource.includes("category: 'leave'"), 'Should classify leave reason');
+      assert.ok(rateLimiterSource.includes("category: 'deactivated'"), 'Should classify deactivated reason');
+      assert.ok(rateLimiterSource.includes("category: 'archived'"), 'Should classify archived reason');
+    });
+
+    it('LockedAccountPage uses AuthHeroLayout, displays STARS 3-step Manager reactivation, and removes timer/fake modal/PIN bypass', () => {
+      assert.ok(lockedPageSource.includes('<AuthHeroLayout'), 'LockedAccountPage must use AuthHeroLayout');
+      assert.ok(lockedPageSource.includes('How to Unlock Your Account'), 'Should display How to Unlock Your Account');
+      assert.ok(lockedPageSource.includes('Contact your Manager'), 'Should include Step 1: Contact your Manager');
+      assert.ok(lockedPageSource.includes('verify your identity and reactivate your account'), 'Should include Step 2: Manager verification');
+      assert.ok(lockedPageSource.includes('new system-generated password'), 'Should include Step 3: New system-generated password');
+
+      assert.equal(lockedPageSource.includes('setInterval'), false, 'Must NOT contain setInterval 24-hour timer');
+      assert.equal(lockedPageSource.includes('24 hours'), false, 'Must NOT contain 24 hours copy');
+      assert.equal(lockedPageSource.includes('5 consecutive'), false, 'Must NOT contain 5 consecutive attempts copy');
+      assert.equal(lockedPageSource.includes('#SEC-82914'), false, 'Must NOT contain fake support ticket #SEC-82914');
+      assert.equal(lockedPageSource.includes('speedex2026'), false, 'Must NOT contain hardcoded Admin Override PIN speedex2026');
+      assert.equal(lockedPageSource.includes("'0000'"), false, 'Must NOT contain hardcoded Admin Override PIN 0000');
+    });
+
+    it('LoginPage does not block login via localStorage before calling STARS, handles HTTP 429 separately, and preserves terminal guard', () => {
+      assert.equal(loginSource.includes('checkRateLimit('), false, 'Must NOT call client-side checkRateLimit before contacting STARS');
+      assert.equal(loginSource.includes('recordFailedAttempt('), false, 'Must NOT call client-side recordFailedAttempt');
+      assert.equal(loginSource.includes('forceLockAccount('), false, 'Must NOT call client-side forceLockAccount');
+      assert.ok(loginSource.includes('status === 429'), 'Should handle HTTP 429 rate limiting separately');
+      assert.ok(loginSource.includes('parseRetryAfterSeconds'), 'Should parse Retry-After header for HTTP 429');
+      assert.ok(loginSource.includes('isTerminalAccountState'), 'Should preserve terminal STARS guard blocking DMS/FOMS fallback');
+    });
+  });
 });

@@ -25,7 +25,7 @@ import {
   isSuperAdmin,
   type AuthSession,
 } from '../utils/auth';
-import { checkRateLimit, recordFailedAttempt, resetRateLimit, forceLockAccount } from '../utils/rateLimiter';
+import { saveLockoutContext, clearLockoutContext, parseRetryAfterSeconds } from '../utils/rateLimiter';
 import { prewarmBackend, getActiveBackendUrl, getBackendCandidates } from '../utils/loadBalancer';
 import LegalDocumentModal, { type LegalDocType } from '../components/LegalDocumentModal';
 import AuthHeroLayout from '../components/AuthHeroLayout';
@@ -164,7 +164,7 @@ export default function LoginPage() {
     hasAcceptedTerms: boolean | undefined,
     profileData: Record<string, any> | null
   ) => {
-    resetRateLimit(cleanId);
+    clearLockoutContext();
     if (rememberMe) {
       localStorage.setItem(REMEMBER_ME_KEY, 'true');
       localStorage.setItem(REMEMBERED_ID_KEY, cleanId);
@@ -616,20 +616,6 @@ export default function LoginPage() {
       return;
     }
 
-    // Check rate limit & lockout status
-    const rateStatus = checkRateLimit(cleanId);
-    if (rateStatus.isLocked) {
-      navigate(`/locked-account?employeeId=${encodeURIComponent(cleanId)}`, {
-        state: {
-          employeeId: cleanId,
-          remainingSeconds: rateStatus.remainingSeconds,
-          lockedUntil: rateStatus.lockedUntil,
-        },
-        replace: true,
-      });
-      return;
-    }
-
     // Cancel any previous pending request
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
@@ -669,6 +655,15 @@ export default function LoginPage() {
           });
 
           const rawStars = await starsRes.json().catch(() => null);
+
+          if (starsRes.status === 429) {
+            const retryAfter = parseRetryAfterSeconds(starsRes, 60);
+            setLockoutSeconds(retryAfter);
+            setErrorMessage(
+              rawStars?.message || 'Too many requests. Please wait a moment before trying again.'
+            );
+            return;
+          }
 
           if (starsRes.ok && rawStars?.isSuccess) {
             const data = rawStars.data || rawStars;
@@ -715,7 +710,10 @@ export default function LoginPage() {
           lower.includes('deactivated') ||
           lower.includes('inactive') ||
           lower.includes('locked') ||
-          lower.includes('lockout')
+          lower.includes('lockout') ||
+          lower.includes('archived') ||
+          lower.includes('on leave') ||
+          lower.includes('onleave')
         );
       };
       const starsCentralTerminated = isTerminalAccountState(failureReason);
@@ -871,30 +869,18 @@ export default function LoginPage() {
       }
 
       if (!authSuccess || !sessionPayload) {
-        // If server indicated an explicit account lockout
-        if (
-          failureReason.toLowerCase().includes('locked') ||
-          failureReason.toLowerCase().includes('lockout')
-        ) {
-          const lockStatus = forceLockAccount(cleanId, undefined, failureReason);
-          navigate(`/locked-account?employeeId=${encodeURIComponent(cleanId)}`, {
+        if (isTerminalAccountState(failureReason)) {
+          saveLockoutContext({
+            employeeId: cleanId,
+            reason: failureReason,
+          });
+          navigate(`/locked-account?id=${encodeURIComponent(cleanId)}`, {
             state: {
               employeeId: cleanId,
-              remainingSeconds: lockStatus.remainingSeconds,
-              lockedUntil: lockStatus.lockedUntil,
+              reason: failureReason,
             },
             replace: true,
           });
-          return;
-        }
-
-        // If server indicated account deactivation or inactivity, show error message directly
-        // without recording password attempt penalties or showing remaining attempts count
-        if (
-          failureReason.toLowerCase().includes('deactivated') ||
-          failureReason.toLowerCase().includes('inactive')
-        ) {
-          setErrorMessage(failureReason);
           return;
         }
 
@@ -903,23 +889,7 @@ export default function LoginPage() {
           return;
         }
 
-        const failStatus = recordFailedAttempt(cleanId, failureReason);
-        if (failStatus.isLocked) {
-          // 5 consecutive failed attempts reached: proceed directly to locked account page
-          navigate(`/locked-account?employeeId=${encodeURIComponent(cleanId)}`, {
-            state: {
-              employeeId: cleanId,
-              remainingSeconds: failStatus.remainingSeconds,
-              lockedUntil: failStatus.lockedUntil,
-            },
-            replace: true,
-          });
-          return;
-        } else {
-          setErrorMessage(
-            `${failureReason} (${failStatus.attemptsLeft} attempt${failStatus.attemptsLeft === 1 ? '' : 's'} remaining before account lockout)`
-          );
-        }
+        setErrorMessage(failureReason);
         return;
       }
 
