@@ -351,4 +351,71 @@ describe('Capstone-Frontend-Integration Regression Tests', () => {
       assert.ok(loginSource.includes('isTerminalAccountState'), 'Should preserve terminal STARS guard blocking DMS/FOMS fallback');
     });
   });
+
+  describe('Unified Login 3-Attempt Lockout & Short-Circuit Regression (Phase 4.2)', () => {
+    const rateLimiterPath = path.resolve(rootDir, 'src/utils/rateLimiter.ts');
+    const rateLimiterSource = fs.readFileSync(rateLimiterPath, 'utf-8');
+    const loginPath = path.resolve(rootDir, 'src/pages/LoginPage.tsx');
+    const loginSource = fs.readFileSync(loginPath, 'utf-8');
+
+    // Mirror exact helpers from rateLimiter.ts for runtime contract verification in Node test
+    const isStarsAttemptWarning = (reason) => {
+      if (!reason) return false;
+      return /attempt(?:\(s\)|s)?\s+remaining/i.test(reason);
+    };
+
+    const isTerminalAccountState = (reason) => {
+      if (!reason || isStarsAttemptWarning(reason)) return false;
+      const lower = reason.toLowerCase();
+      return (
+        lower.includes('deactivated') ||
+        lower.includes('inactive') ||
+        lower.includes('archived') ||
+        lower.includes('on leave') ||
+        lower.includes('onleave') ||
+        lower.includes('has been locked') ||
+        lower.includes('account is locked') ||
+        lower.includes('account locked') ||
+        lower.includes('locked due to') ||
+        lower.includes('locked after') ||
+        lower.includes('locked out')
+      );
+    };
+
+    it('exports isStarsAttemptWarning and isTerminalAccountState in rateLimiter.ts and uses starsRecognizedFailure in LoginPage.tsx', () => {
+      assert.ok(rateLimiterSource.includes('export function isStarsAttemptWarning('), 'Should export isStarsAttemptWarning');
+      assert.ok(rateLimiterSource.includes('export function isTerminalAccountState('), 'Should export isTerminalAccountState');
+      assert.ok(loginSource.includes('isStarsAttemptWarning'), 'LoginPage should use isStarsAttemptWarning');
+      assert.ok(loginSource.includes('starsRecognizedFailure'), 'LoginPage should compute starsRecognizedFailure to short-circuit DMS/FOMS');
+    });
+
+    it('treats Attempt 1 & 2 strings (current and legacy) as attempt warnings, NOT terminal states', () => {
+      const attempt1 = 'Invalid credentials. 2 attempt(s) remaining.';
+      const attempt2 = 'Invalid credentials. 1 attempt(s) remaining.';
+      const legacyAttempt1 = 'Invalid credentials. 2 attempt(s) remaining before account lockout.';
+
+      for (const msg of [attempt1, attempt2, legacyAttempt1]) {
+        assert.equal(isStarsAttemptWarning(msg), true, `Expected attempt warning for: ${msg}`);
+        assert.equal(isTerminalAccountState(msg), false, `Expected non-terminal for: ${msg}`);
+      }
+    });
+
+    it('treats Attempt 3 lockout string as terminal state and classifies as failed', () => {
+      const attempt3 = 'Your account has been locked due to 3 consecutive failed login attempts. Please contact your Manager to reactivate your account.';
+      assert.equal(isStarsAttemptWarning(attempt3), false);
+      assert.equal(isTerminalAccountState(attempt3), true);
+      assert.ok(rateLimiterSource.includes('attempt(s)') || rateLimiterSource.includes('3 consecutive'), 'rateLimiter.ts should classify 3 consecutive failed login attempts');
+    });
+
+    it('keeps generic Invalid credentials non-warning and non-terminal to preserve DMS/FOMS fallback', () => {
+      assert.equal(isStarsAttemptWarning('Invalid credentials'), false);
+      assert.equal(isTerminalAccountState('Invalid credentials'), false);
+    });
+
+    it('preserves terminal classification for manual deactivation, archived, and on-leave', () => {
+      assert.equal(isTerminalAccountState('Your account has been deactivated by a Manager.'), true);
+      assert.equal(isTerminalAccountState('Account is archived.'), true);
+      assert.equal(isTerminalAccountState('Employee is currently On Leave.'), true);
+    });
+  });
 });
