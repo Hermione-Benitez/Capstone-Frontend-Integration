@@ -39,6 +39,15 @@ export function isStarsAttemptWarning(reason?: string | null): boolean {
 }
 
 /**
+ * Returns true when the server-returned machine error code indicates a
+ * STARS-recognized credential failure (e.g., 'STARS_INVALID_CREDENTIALS'),
+ * allowing Central Login to short-circuit DMS/FOMS fallback immediately.
+ */
+export function isStarsRecognizedErrorCode(code?: string | null): boolean {
+  return code === 'STARS_INVALID_CREDENTIALS';
+}
+
+/**
  * Returns true only for genuine terminal account restriction states
  * (deactivated, inactive, archived, on leave, or locked out).
  * Explicitly excludes non-terminal remaining-attempt warnings.

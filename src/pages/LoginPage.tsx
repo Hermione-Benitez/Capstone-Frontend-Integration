@@ -31,6 +31,7 @@ import {
   parseRetryAfterSeconds,
   isTerminalAccountState,
   isStarsAttemptWarning,
+  isStarsRecognizedErrorCode,
 } from '../utils/rateLimiter';
 import { prewarmBackend, getActiveBackendUrl, getBackendCandidates } from '../utils/loadBalancer';
 import LegalDocumentModal, { type LegalDocType } from '../components/LegalDocumentModal';
@@ -642,6 +643,7 @@ export default function LoginPage() {
       let hasAcceptedTerms: boolean | undefined = true;
       let profileData: Record<string, any> | null = null;
       let failureReason = 'Invalid Employee ID or password.';
+      let starsErrorCode: string | null = null;
 
       // 1. Primary Central Identity: Authenticate via STARS Backend
       const starsCandidates = getBackendCandidates('stars');
@@ -676,6 +678,7 @@ export default function LoginPage() {
 
             // Strictly optional & response-driven: only enter waiting view when backend explicitly requires approval
             if (data.requiresApproval === true && data.approvalRequestId && data.approvalToken) {
+              clearLockoutContext();
               const initialRemaining =
                 typeof data.remainingSeconds === 'number'
                   ? Math.max(0, data.remainingSeconds)
@@ -699,6 +702,7 @@ export default function LoginPage() {
             return;
           } else if (rawStars?.message) {
             failureReason = rawStars.message;
+            starsErrorCode = rawStars?.code || null;
             break;
           }
         } catch (err: unknown) {
@@ -715,6 +719,7 @@ export default function LoginPage() {
       const starsRecognizedFailure =
         starsCentralTerminated ||
         isStarsAttemptWarning(failureReason) ||
+        isStarsRecognizedErrorCode(starsErrorCode) ||
         failureReason.toLowerCase().includes('pending email verification') ||
         failureReason.toLowerCase().includes('does not have access permissions');
 

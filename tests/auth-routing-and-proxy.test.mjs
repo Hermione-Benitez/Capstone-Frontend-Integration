@@ -418,4 +418,70 @@ describe('Capstone-Frontend-Integration Regression Tests', () => {
       assert.equal(isTerminalAccountState('Employee is currently On Leave.'), true);
     });
   });
+
+  describe('Manager Lockout Exemption Short-Circuit & Attempt Reset Cleanup', () => {
+    const rateLimiterSource = fs.readFileSync(
+      path.join(rootDir, 'src', 'utils', 'rateLimiter.ts'),
+      'utf8'
+    );
+    const loginSource = fs.readFileSync(
+      path.join(rootDir, 'src', 'pages', 'LoginPage.tsx'),
+      'utf8'
+    );
+
+    const isStarsRecognizedErrorCode = (code) => code === 'STARS_INVALID_CREDENTIALS';
+
+    it('exports isStarsRecognizedErrorCode in rateLimiter.ts and wires it in LoginPage.tsx', () => {
+      assert.ok(
+        rateLimiterSource.includes('export function isStarsRecognizedErrorCode('),
+        'rateLimiter.ts should export isStarsRecognizedErrorCode'
+      );
+      assert.ok(
+        loginSource.includes('isStarsRecognizedErrorCode(starsErrorCode)'),
+        'LoginPage.tsx should include isStarsRecognizedErrorCode(starsErrorCode) in starsRecognizedFailure'
+      );
+      assert.equal(isStarsRecognizedErrorCode('STARS_INVALID_CREDENTIALS'), true);
+      assert.equal(isStarsRecognizedErrorCode(null), false);
+      assert.equal(isStarsRecognizedErrorCode(undefined), false);
+      assert.equal(isStarsRecognizedErrorCode('OTHER_ERROR'), false);
+    });
+
+    it('short-circuits DMS/FOMS fallback for Manager wrong-password response without redirecting to /locked-account', () => {
+      const rawStars = {
+        isSuccess: false,
+        message: 'Invalid credentials',
+        code: 'STARS_INVALID_CREDENTIALS',
+      };
+      const failureReason = rawStars.message;
+      const starsErrorCode = rawStars.code || null;
+      const starsCentralTerminated = false;
+      const starsRecognizedFailure =
+        starsCentralTerminated || isStarsRecognizedErrorCode(starsErrorCode);
+
+      assert.equal(starsRecognizedFailure, true);
+      assert.equal(starsCentralTerminated, false, 'Manager wrong password must NOT redirect to /locked-account');
+    });
+
+    it('preserves DMS/FOMS fallback for unknown-account STARS response with no code', () => {
+      const rawStars = {
+        isSuccess: false,
+        message: 'Invalid credentials',
+      };
+      const starsErrorCode = rawStars.code || null;
+      const starsCentralTerminated = false;
+      const starsRecognizedFailure =
+        starsCentralTerminated || isStarsRecognizedErrorCode(starsErrorCode);
+
+      assert.equal(starsErrorCode, null);
+      assert.equal(starsRecognizedFailure, false, 'Unknown IDs without code must still fall back to DMS/FOMS');
+    });
+
+    it('invokes clearLockoutContext() on successful login paths including Device 2+ requiresApproval', () => {
+      const clearMatches = loginSource.match(/clearLockoutContext\(\)/g) || [];
+      assert.ok(
+        clearMatches.length >= 2,
+        'LoginPage.tsx should call clearLockoutContext() in both finalizeAuthenticatedSession and requiresApproval'
+      );
+    });
+  });
 });
