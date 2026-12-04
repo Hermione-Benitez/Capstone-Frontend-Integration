@@ -16,6 +16,8 @@ import {
 } from 'lucide-react';
 import {
   clearAuthSession,
+  getStoredAuthSession,
+  revokeCentralSessions,
   saveAuthSession,
   extractContactNumber,
   normalizePhMobile,
@@ -116,8 +118,10 @@ export default function LoginPage() {
 
     const action = searchParams.get('action') || hashParams.get('action');
     const reason = searchParams.get('reason') || hashParams.get('reason');
+    const system = searchParams.get('system') || hashParams.get('system') || undefined;
 
     if (action === 'logout') {
+      void revokeCentralSessions(getStoredAuthSession(), reason || 'logged_out', { skipSystem: system });
       clearAuthSession();
       if (reason === 'inactivity') {
         setBannerAlert({

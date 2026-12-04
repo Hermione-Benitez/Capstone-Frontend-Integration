@@ -44,19 +44,29 @@ export default function PrivacyNoticePage() {
     setError(null);
 
     try {
-      const token = session?.authToken;
+      const token = session?.systemTokens?.stars?.token || session?.authToken;
       if (token) {
         const starsApi = getActiveBackendUrl('stars');
-        await fetch(`${starsApi}/api/Auth/accept-terms`, {
+        const res = await fetch(`${starsApi}/api/Auth/accept-terms`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${token}`,
           },
           body: JSON.stringify({ termsVersion: 'v1.0' }),
-        }).catch(() => {
-          /* best-effort fallback */
         });
+
+        if (res.status === 401) {
+          setError('Your session has expired. Please sign in again.');
+          navigate('/login?action=logout&reason=session_expired', { replace: true });
+          return;
+        }
+
+        if (!res.ok) {
+          const errBody = await res.json().catch(() => null);
+          setError(errBody?.message || 'Unable to record your privacy notice acceptance. Please try again.');
+          return;
+        }
       }
 
       const singleSubsystem = getPrimarySubsystem(session);
@@ -69,8 +79,7 @@ export default function PrivacyNoticePage() {
       navigate('/portal', { replace: true });
     } catch (err) {
       console.error('Accept terms error:', err);
-      // Still proceed into portal since user accepted terms
-      navigate('/portal', { replace: true });
+      setError('Unable to connect to the server to record your privacy notice acceptance. Please try again.');
     } finally {
       setIsSubmitting(false);
     }
