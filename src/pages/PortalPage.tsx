@@ -5,6 +5,7 @@ import {
   parseAuthFromUrl,
   parseJwtPayload,
   getStoredAuthSession,
+  getAuthStorageItem,
   saveAuthSession,
   clearAuthSession,
   revokeCentralSessions,
@@ -61,8 +62,8 @@ export const PortalPage: React.FC = () => {
         }
       }
 
-      const storedAllowed = localStorage.getItem('allowedSystems');
-      const storedEmployeeId = localStorage.getItem('employeeId');
+      const storedAllowed = getAuthStorageItem('allowedSystems');
+      const storedEmployeeId = getAuthStorageItem('employeeId');
       const isSameUser =
         !storedEmployeeId ||
         !urlTokens.employeeId ||
@@ -80,7 +81,9 @@ export const PortalPage: React.FC = () => {
 
       const rawEmployeeId = urlTokens.employeeId || storedEmployeeId || '';
       const isSuper = isSuperAdmin(rawEmployeeId);
-      const canonicalEmployeeId = isSuper ? '0000' : (storedEmployeeId || urlTokens.employeeId || '');
+      const canonicalEmployeeId = isSuper
+        ? '0000'
+        : ((isSameUser ? storedEmployeeId : '') || urlTokens.employeeId || storedEmployeeId || '');
 
       const fallbackAllowed =
         combinedAllowed.length > 0
@@ -108,8 +111,9 @@ export const PortalPage: React.FC = () => {
         return;
       }
 
+      // Never inherit another account's subsystem tokens (per-tab isolation).
       const mergedSystemTokens = {
-        ...(existingStoredSession?.systemTokens || {}),
+        ...(isSameUser ? existingStoredSession?.systemTokens || {} : {}),
       };
 
       if (originSystem === 'dms') {

@@ -306,7 +306,11 @@ export default function LoginPage() {
       };
     }
 
-    const COMPANION_AUTH_TIMEOUT_MS = 4000;
+    // DMS/FOMS sso-exchange calls STARS /api/Auth/me server-side (up to 10s), so 4s was too tight.
+    const COMPANION_AUTH_TIMEOUT_MS = 8000;
+    // Fail over to the next backend candidate only on network/timeout/5xx. Any 2xx/4xx is a
+    // definitive answer from a reachable backend; retrying only burns its auth rate limit.
+    const isDefinitiveResponse = (res: Response | null): boolean => !!res && res.status < 500;
 
     const fetchWithTimeout = async (url: string, init: RequestInit): Promise<Response> => {
       const timeoutController = new AbortController();
@@ -324,6 +328,7 @@ export default function LoginPage() {
     const authenticateCompanionDms = async () => {
       const dmsCandidates = getBackendCandidates('dms');
       for (const dmsCandidate of dmsCandidates) {
+        let lastResponse: Response | null = null;
         try {
           const dmsRes = await fetchWithTimeout(`${dmsCandidate}/api/auth/login`, {
             method: 'POST',
@@ -335,6 +340,7 @@ export default function LoginPage() {
               password: loginPassword,
             }),
           });
+          lastResponse = dmsRes;
           const rawDms = await dmsRes.json().catch(() => null);
           let dmsToken = rawDms?.token;
           let dmsRefreshToken = rawDms?.refreshToken || '';
@@ -347,6 +353,7 @@ export default function LoginPage() {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ token: authToken }),
               });
+              lastResponse = ssoRes;
               const ssoData = await ssoRes.json().catch(() => null);
               if (ssoData?.token) {
                 dmsToken = ssoData.token;
@@ -354,7 +361,7 @@ export default function LoginPage() {
                 dmsRole = ssoData.role;
               }
             } catch {
-              // ignore
+              lastResponse = null; // exchange unreachable/timed out: allow failover
             }
           }
 
@@ -369,8 +376,10 @@ export default function LoginPage() {
               role: dmsRole,
             };
           }
+          if (isDefinitiveResponse(lastResponse)) return null;
         } catch (dmsErr) {
           console.warn('Could not authenticate simultaneously with DMS:', dmsErr);
+          if (isDefinitiveResponse(lastResponse)) return null;
         }
       }
       return null;
@@ -379,6 +388,7 @@ export default function LoginPage() {
     const authenticateCompanionFoms = async () => {
       const fomsCandidates = getBackendCandidates('foms');
       for (const fomsCandidate of fomsCandidates) {
+        let lastResponse: Response | null = null;
         try {
           const fomsRes = await fetchWithTimeout(`${fomsCandidate}/api/auth/login`, {
             method: 'POST',
@@ -391,6 +401,7 @@ export default function LoginPage() {
               password: loginPassword,
             }),
           });
+          lastResponse = fomsRes;
           const rawFoms = await fomsRes.json().catch(() => null);
           const fomsData = rawFoms?.data || rawFoms;
           let fToken = fomsData?.accessToken || fomsData?.tokens?.accessToken || fomsData?.token;
@@ -404,6 +415,7 @@ export default function LoginPage() {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ token: authToken }),
               });
+              lastResponse = ssoRes;
               const ssoData = await ssoRes.json().catch(() => null);
               const unwrapped = ssoData?.data || ssoData;
               if (unwrapped?.accessToken || unwrapped?.token) {
@@ -412,7 +424,7 @@ export default function LoginPage() {
                 fRole = unwrapped.role || unwrapped.user?.role;
               }
             } catch {
-              // ignore
+              lastResponse = null; // exchange unreachable/timed out: allow failover
             }
           }
 
@@ -423,8 +435,10 @@ export default function LoginPage() {
               role: fRole,
             };
           }
+          if (isDefinitiveResponse(lastResponse)) return null;
         } catch (fomsErr) {
           console.warn('Could not authenticate simultaneously with FOMS:', fomsErr);
+          if (isDefinitiveResponse(lastResponse)) return null;
         }
       }
       return null;

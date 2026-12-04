@@ -447,30 +447,88 @@ export default function OnboardingPage() {
       }
 
       try {
-        const [starsLoginRes, dmsLoginRes, fomsLoginRes] = await Promise.all([
-          !atomicStarsToken
-            ? fetch(`${starsApi}/api/Auth/login`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ identifier: empId, employeeNumber: empId, password: newPassword }),
-              }).catch(() => null)
-            : Promise.resolve(null),
-          updatedSystemTokens.dms
-            ? fetch(`${getActiveBackendUrl('dms')}/api/auth/login`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ employeeId: empId, username: empId, identifier: empId, password: newPassword }),
-              }).catch(() => null)
-            : Promise.resolve(null),
-          updatedSystemTokens.foms
-            ? fetch(`${getActiveBackendUrl('foms')}/api/auth/login`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ username: empId, password: newPassword }),
-              }).catch(() => null)
-            : Promise.resolve(null),
-        ]);
+        const allowedUpper = new Set((session?.allowedSystems || []).map((x) => x.trim().toUpperCase()));
+        const needsDms = allowedUpper.has('DMS') || !!updatedSystemTokens.dms;
+        const needsFoms = allowedUpper.has('FOMS') || !!updatedSystemTokens.foms;
 
+        // sso-exchange may call STARS server-side (up to 10s), so allow a generous bound.
+        const postJson = async (url: string, body: unknown): Promise<Response | null> => {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 8000);
+          try {
+            return await fetch(url, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(body),
+              signal: controller.signal,
+            });
+          } catch {
+            return null;
+          } finally {
+            clearTimeout(timer);
+          }
+        };
+
+        const refreshStarsPromise = !atomicStarsToken
+          ? postJson(`${starsApi}/api/Auth/login`, { identifier: empId, employeeNumber: empId, password: newPassword })
+          : Promise.resolve(null);
+
+        // Companion DMS token: password login first, then fall back to sso-exchange with the fresh STARS token.
+        const refreshDms = async () => {
+          if (!needsDms) return;
+          const dmsApi = getActiveBackendUrl('dms');
+          let dmsData: any = null;
+          const loginRes = await postJson(`${dmsApi}/api/auth/login`, {
+            employeeId: empId,
+            username: empId,
+            identifier: empId,
+            password: newPassword,
+          });
+          if (loginRes?.ok) dmsData = await loginRes.json().catch(() => null);
+          if (!dmsData?.token && freshAuthToken) {
+            const ssoRes = await postJson(`${dmsApi}/api/auth/sso-exchange`, { token: freshAuthToken });
+            if (ssoRes?.ok) dmsData = await ssoRes.json().catch(() => null);
+          }
+          if (dmsData?.token) {
+            updatedSystemTokens.dms = {
+              ...(updatedSystemTokens.dms || {}),
+              token: dmsData.token,
+              refreshToken: dmsData.refreshToken || updatedSystemTokens.dms?.refreshToken || '',
+              role: dmsData.role || updatedSystemTokens.dms?.role,
+            };
+          } else if (updatedSystemTokens.dms) {
+            // Pre-onboarding DMS token is stale (name/role claims changed); drop it so the portal
+            // hands DMS the live STARS token for sso-exchange instead.
+            // (explicit undefined overrides the merged copy in saveAuthSession)
+            updatedSystemTokens.dms = undefined;
+          }
+        };
+
+        const refreshFoms = async () => {
+          if (!needsFoms) return;
+          const fomsApi = getActiveBackendUrl('foms');
+          let fomsData: any = null;
+          const loginRes = await postJson(`${fomsApi}/api/auth/login`, { username: empId, password: newPassword });
+          if (loginRes?.ok) fomsData = await loginRes.json().catch(() => null);
+          let fomsToken = fomsData?.data?.accessToken || fomsData?.accessToken || fomsData?.token;
+          if (!fomsToken && freshAuthToken) {
+            const ssoRes = await postJson(`${fomsApi}/api/auth/sso-exchange`, { token: freshAuthToken });
+            if (ssoRes?.ok) fomsData = await ssoRes.json().catch(() => null);
+            fomsToken = fomsData?.data?.accessToken || fomsData?.accessToken || fomsData?.token;
+          }
+          if (fomsToken) {
+            updatedSystemTokens.foms = {
+              ...(updatedSystemTokens.foms || {}),
+              token: fomsToken,
+              refreshToken:
+                fomsData?.data?.refreshToken || fomsData?.refreshToken || updatedSystemTokens.foms?.refreshToken || '',
+              role: fomsData?.data?.role || fomsData?.role || updatedSystemTokens.foms?.role,
+            };
+          }
+        };
+
+        // STARS refresh must finish first so the exchange fallbacks use the freshest STARS token.
+        const starsLoginRes = await refreshStarsPromise;
         if (starsLoginRes?.ok) {
           const starsRaw = await starsLoginRes.json().catch(() => null);
           const starsData = starsRaw?.data || starsRaw;
@@ -488,29 +546,7 @@ export default function OnboardingPage() {
           }
         }
 
-        if (dmsLoginRes?.ok && updatedSystemTokens.dms) {
-          const dmsData = await dmsLoginRes.json().catch(() => null);
-          if (dmsData?.token) {
-            updatedSystemTokens.dms = {
-              ...updatedSystemTokens.dms,
-              token: dmsData.token,
-              refreshToken: dmsData.refreshToken || updatedSystemTokens.dms.refreshToken || '',
-            };
-          }
-        }
-
-        if (fomsLoginRes?.ok && updatedSystemTokens.foms) {
-          const fomsData = await fomsLoginRes.json().catch(() => null);
-          const fomsToken = fomsData?.data?.accessToken || fomsData?.accessToken || fomsData?.token;
-          const fomsRefresh = fomsData?.data?.refreshToken || fomsData?.refreshToken;
-          if (fomsToken) {
-            updatedSystemTokens.foms = {
-              ...updatedSystemTokens.foms,
-              token: fomsToken,
-              refreshToken: fomsRefresh || updatedSystemTokens.foms.refreshToken || '',
-            };
-          }
-        }
+        await Promise.allSettled([refreshDms(), refreshFoms()]);
       } catch {
         // best-effort silent re-login
       }

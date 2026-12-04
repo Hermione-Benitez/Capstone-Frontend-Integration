@@ -271,41 +271,157 @@ export function parseAuthHash(hashString: string): Partial<AuthSession> | null {
 }
 
 /**
- * Reads the current authenticated session from localStorage.
+ * Every storage key that belongs to the central auth session (primary + legacy aliases).
+ */
+const ALL_AUTH_KEYS: readonly string[] = [
+  AUTH_STORAGE_KEYS.AUTH_TOKEN,
+  AUTH_STORAGE_KEYS.TOKEN,
+  AUTH_STORAGE_KEYS.ACCESS_TOKEN,
+  AUTH_STORAGE_KEYS.REFRESH_TOKEN,
+  'refresh_token',
+  AUTH_STORAGE_KEYS.USER_ROLE,
+  AUTH_STORAGE_KEYS.ROLE,
+  AUTH_STORAGE_KEYS.EMPLOYEE_ID,
+  'employee_id',
+  'id',
+  AUTH_STORAGE_KEYS.EMPLOYEE_NAME,
+  'employee_name',
+  'name',
+  AUTH_STORAGE_KEYS.ALLOWED_SYSTEMS,
+  AUTH_STORAGE_KEYS.CONTACT_NUMBER,
+  AUTH_STORAGE_KEYS.SYSTEM_TOKENS,
+  'contactNumber',
+  'contact_number',
+  'phoneNumber',
+  'phone_number',
+  'mobileNumber',
+  'mobile_number',
+  'contact',
+  'phone',
+  'mobile',
+];
+
+function safeGet(store: 'sessionStorage' | 'localStorage', key: string): string | null {
+  try {
+    return window[store].getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function safeSet(store: 'sessionStorage' | 'localStorage', key: string, value: string): void {
+  try {
+    window[store].setItem(key, value);
+  } catch {
+    // storage unavailable or full
+  }
+}
+
+function safeRemove(store: 'sessionStorage' | 'localStorage', key: string): void {
+  try {
+    window[store].removeItem(key);
+  } catch {
+    // storage unavailable
+  }
+}
+
+/**
+ * Reads an auth key from this tab's sessionStorage first (per-tab owner), falling back to the
+ * shared localStorage copy (used by freshly opened tabs).
+ */
+export function getAuthStorageItem(key: string): string | null {
+  if (typeof window === 'undefined') return null;
+  // Once a tab owns a session, never mix in keys that may belong to another tab's account.
+  if (tabHasOwnSession()) return safeGet('sessionStorage', key);
+  return safeGet('localStorage', key);
+}
+
+function tabHasOwnSession(): boolean {
+  return !!(
+    safeGet('sessionStorage', AUTH_STORAGE_KEYS.AUTH_TOKEN) ||
+    safeGet('sessionStorage', AUTH_STORAGE_KEYS.TOKEN) ||
+    safeGet('sessionStorage', AUTH_STORAGE_KEYS.ACCESS_TOKEN)
+  );
+}
+
+function getTabEmployeeId(): string {
+  return (
+    safeGet('sessionStorage', AUTH_STORAGE_KEYS.EMPLOYEE_ID) ||
+    safeGet('sessionStorage', 'employee_id') ||
+    safeGet('sessionStorage', 'id') ||
+    ''
+  );
+}
+
+function getSharedEmployeeId(): string {
+  return (
+    safeGet('localStorage', AUTH_STORAGE_KEYS.EMPLOYEE_ID) ||
+    safeGet('localStorage', 'employee_id') ||
+    safeGet('localStorage', 'id') ||
+    ''
+  );
+}
+
+function isSameAccount(a: string, b: string): boolean {
+  return !!a && !!b && normalizeEmployeeId(a) === normalizeEmployeeId(b);
+}
+
+/**
+ * A tab with no session of its own adopts the shared localStorage session by snapshotting it
+ * into sessionStorage. From then on the tab is isolated from other tabs' logins/logouts.
+ */
+function snapshotSharedSessionIntoTab(): void {
+  if (tabHasOwnSession()) return;
+  const hasShared =
+    safeGet('localStorage', AUTH_STORAGE_KEYS.AUTH_TOKEN) ||
+    safeGet('localStorage', AUTH_STORAGE_KEYS.TOKEN) ||
+    safeGet('localStorage', AUTH_STORAGE_KEYS.ACCESS_TOKEN);
+  if (!hasShared) return;
+  for (const key of ALL_AUTH_KEYS) {
+    const value = safeGet('localStorage', key);
+    if (value !== null) safeSet('sessionStorage', key, value);
+  }
+}
+
+/**
+ * Reads the current authenticated session (sessionStorage primary, localStorage fallback).
  */
 export function getStoredAuthSession(): AuthSession | null {
   if (typeof window === 'undefined') return null;
 
+  snapshotSharedSessionIntoTab();
+  const read = getAuthStorageItem;
+
   const authToken =
-    localStorage.getItem(AUTH_STORAGE_KEYS.AUTH_TOKEN) ||
-    localStorage.getItem(AUTH_STORAGE_KEYS.TOKEN) ||
-    localStorage.getItem(AUTH_STORAGE_KEYS.ACCESS_TOKEN);
+    read(AUTH_STORAGE_KEYS.AUTH_TOKEN) ||
+    read(AUTH_STORAGE_KEYS.TOKEN) ||
+    read(AUTH_STORAGE_KEYS.ACCESS_TOKEN);
 
   if (!authToken) return null;
 
   const refreshToken =
-    localStorage.getItem(AUTH_STORAGE_KEYS.REFRESH_TOKEN) ||
-    localStorage.getItem('refresh_token') ||
+    read(AUTH_STORAGE_KEYS.REFRESH_TOKEN) ||
+    read('refresh_token') ||
     '';
 
   const userRole =
-    localStorage.getItem(AUTH_STORAGE_KEYS.USER_ROLE) ||
-    localStorage.getItem(AUTH_STORAGE_KEYS.ROLE) ||
+    read(AUTH_STORAGE_KEYS.USER_ROLE) ||
+    read(AUTH_STORAGE_KEYS.ROLE) ||
     'Staff';
 
   const employeeId =
-    localStorage.getItem(AUTH_STORAGE_KEYS.EMPLOYEE_ID) ||
-    localStorage.getItem('employee_id') ||
-    localStorage.getItem('id') ||
+    read(AUTH_STORAGE_KEYS.EMPLOYEE_ID) ||
+    read('employee_id') ||
+    read('id') ||
     '';
 
   const employeeName =
-    localStorage.getItem(AUTH_STORAGE_KEYS.EMPLOYEE_NAME) ||
-    localStorage.getItem('employee_name') ||
-    localStorage.getItem('name') ||
+    read(AUTH_STORAGE_KEYS.EMPLOYEE_NAME) ||
+    read('employee_name') ||
+    read('name') ||
     'Speedex Staff';
 
-  const rawSystemTokens = localStorage.getItem(AUTH_STORAGE_KEYS.SYSTEM_TOKENS);
+  const rawSystemTokens = read(AUTH_STORAGE_KEYS.SYSTEM_TOKENS);
   let systemTokens: AuthSession['systemTokens'] = undefined;
   if (rawSystemTokens) {
     try {
@@ -315,7 +431,7 @@ export function getStoredAuthSession(): AuthSession | null {
     }
   }
 
-  const rawAllowed = localStorage.getItem(AUTH_STORAGE_KEYS.ALLOWED_SYSTEMS);
+  const rawAllowed = read(AUTH_STORAGE_KEYS.ALLOWED_SYSTEMS);
   let allowedSystems: string[] = [];
   if (rawAllowed) {
     try {
@@ -337,16 +453,16 @@ export function getStoredAuthSession(): AuthSession | null {
   }
 
   const contactNumber =
-    localStorage.getItem(AUTH_STORAGE_KEYS.CONTACT_NUMBER) ||
-    localStorage.getItem('contactNumber') ||
-    localStorage.getItem('contact_number') ||
-    localStorage.getItem('phoneNumber') ||
-    localStorage.getItem('phone_number') ||
-    localStorage.getItem('mobileNumber') ||
-    localStorage.getItem('mobile_number') ||
-    localStorage.getItem('contact') ||
-    localStorage.getItem('phone') ||
-    localStorage.getItem('mobile') ||
+    read(AUTH_STORAGE_KEYS.CONTACT_NUMBER) ||
+    read('contactNumber') ||
+    read('contact_number') ||
+    read('phoneNumber') ||
+    read('phone_number') ||
+    read('mobileNumber') ||
+    read('mobile_number') ||
+    read('contact') ||
+    read('phone') ||
+    read('mobile') ||
     '';
 
   return {
@@ -362,89 +478,107 @@ export function getStoredAuthSession(): AuthSession | null {
 }
 
 /**
- * Saves authenticated tokens and user metadata to localStorage.
+ * Saves authenticated tokens and user metadata. sessionStorage is the per-tab owner; the
+ * localStorage copy is only a fallback so newly opened tabs can adopt the latest session.
  */
 export function saveAuthSession(data: Partial<AuthSession>): void {
   if (typeof window === 'undefined') return;
 
+  const incomingId = (data.employeeId || '').trim();
+  const tabId = getTabEmployeeId();
+  const sharedId = getSharedEmployeeId();
+
+  if (!tabId) {
+    // No session of its own yet. Adopt the shared one only when this save belongs to that same
+    // account (or carries no identity); otherwise this is a different account's fresh login and
+    // must not inherit the other account's tokens/metadata.
+    if (!incomingId || !sharedId || isSameAccount(incomingId, sharedId)) {
+      snapshotSharedSessionIntoTab();
+    } else {
+      for (const key of ALL_AUTH_KEYS) safeRemove('localStorage', key);
+    }
+  } else if (incomingId && !isSameAccount(incomingId, tabId)) {
+    // Account switch inside this tab: drop the previous account's keys everywhere they could leak.
+    for (const key of ALL_AUTH_KEYS) {
+      safeRemove('sessionStorage', key);
+      if (!sharedId || isSameAccount(sharedId, tabId) || !isSameAccount(sharedId, incomingId)) {
+        safeRemove('localStorage', key);
+      }
+    }
+  }
+
+  const put = (key: string, value: string) => {
+    safeSet('sessionStorage', key, value);
+    safeSet('localStorage', key, value);
+  };
+
   if (data.authToken) {
-    localStorage.setItem(AUTH_STORAGE_KEYS.AUTH_TOKEN, data.authToken);
-    localStorage.setItem(AUTH_STORAGE_KEYS.TOKEN, data.authToken);
-    localStorage.setItem(AUTH_STORAGE_KEYS.ACCESS_TOKEN, data.authToken);
+    put(AUTH_STORAGE_KEYS.AUTH_TOKEN, data.authToken);
+    put(AUTH_STORAGE_KEYS.TOKEN, data.authToken);
+    put(AUTH_STORAGE_KEYS.ACCESS_TOKEN, data.authToken);
   }
   if (data.refreshToken !== undefined) {
-    localStorage.setItem(AUTH_STORAGE_KEYS.REFRESH_TOKEN, data.refreshToken);
+    put(AUTH_STORAGE_KEYS.REFRESH_TOKEN, data.refreshToken);
   }
   if (data.userRole) {
-    localStorage.setItem(AUTH_STORAGE_KEYS.USER_ROLE, data.userRole);
-    localStorage.setItem(AUTH_STORAGE_KEYS.ROLE, data.userRole);
+    put(AUTH_STORAGE_KEYS.USER_ROLE, data.userRole);
+    put(AUTH_STORAGE_KEYS.ROLE, data.userRole);
   }
   if (data.employeeId) {
-    localStorage.setItem(AUTH_STORAGE_KEYS.EMPLOYEE_ID, data.employeeId);
-    localStorage.setItem('employee_id', data.employeeId);
-    localStorage.setItem('id', data.employeeId);
+    put(AUTH_STORAGE_KEYS.EMPLOYEE_ID, data.employeeId);
+    put('employee_id', data.employeeId);
+    put('id', data.employeeId);
   }
   if (data.employeeName) {
-    localStorage.setItem(AUTH_STORAGE_KEYS.EMPLOYEE_NAME, data.employeeName);
-    localStorage.setItem('employee_name', data.employeeName);
-    localStorage.setItem('name', data.employeeName);
+    put(AUTH_STORAGE_KEYS.EMPLOYEE_NAME, data.employeeName);
+    put('employee_name', data.employeeName);
+    put('name', data.employeeName);
   }
   if (data.allowedSystems && Array.isArray(data.allowedSystems)) {
-    localStorage.setItem(AUTH_STORAGE_KEYS.ALLOWED_SYSTEMS, data.allowedSystems.join(','));
+    put(AUTH_STORAGE_KEYS.ALLOWED_SYSTEMS, data.allowedSystems.join(','));
   }
   if (data.contactNumber !== undefined && data.contactNumber !== null) {
     const normalized = normalizePhMobile(data.contactNumber);
     if (normalized) {
-      localStorage.setItem(AUTH_STORAGE_KEYS.CONTACT_NUMBER, normalized);
-      localStorage.setItem('contactNumber', normalized);
-      localStorage.setItem('phoneNumber', normalized);
-      localStorage.setItem('mobileNumber', normalized);
-      localStorage.setItem('contact', normalized);
+      put(AUTH_STORAGE_KEYS.CONTACT_NUMBER, normalized);
+      put('contactNumber', normalized);
+      put('phoneNumber', normalized);
+      put('mobileNumber', normalized);
+      put('contact', normalized);
     }
   }
   if (data.systemTokens) {
+    let merged: AuthSession['systemTokens'];
     try {
-      const existingRaw = localStorage.getItem(AUTH_STORAGE_KEYS.SYSTEM_TOKENS);
+      const existingRaw = safeGet('sessionStorage', AUTH_STORAGE_KEYS.SYSTEM_TOKENS);
       const existing = existingRaw ? JSON.parse(existingRaw) : {};
-      const merged = { ...existing, ...data.systemTokens };
-      localStorage.setItem(AUTH_STORAGE_KEYS.SYSTEM_TOKENS, JSON.stringify(merged));
+      merged = { ...existing, ...data.systemTokens };
     } catch {
-      localStorage.setItem(AUTH_STORAGE_KEYS.SYSTEM_TOKENS, JSON.stringify(data.systemTokens));
+      merged = data.systemTokens;
     }
+    // JSON.stringify drops keys explicitly set to undefined, which lets callers remove a stale token.
+    put(AUTH_STORAGE_KEYS.SYSTEM_TOKENS, JSON.stringify(merged));
   }
 }
 
 /**
- * Clears all authentication credentials and metadata from localStorage.
+ * Clears this tab's authentication session. sessionStorage is always cleared; the shared
+ * localStorage fallback is cleared only when it belongs to the same account as this tab, so
+ * logging out Account B in one tab never wipes Account A's session in another.
  */
-export function clearAuthSession(): void {
+export function clearAuthSession(ownerEmployeeId?: string): void {
   if (typeof window === 'undefined') return;
 
-  localStorage.removeItem(AUTH_STORAGE_KEYS.AUTH_TOKEN);
-  localStorage.removeItem(AUTH_STORAGE_KEYS.TOKEN);
-  localStorage.removeItem(AUTH_STORAGE_KEYS.ACCESS_TOKEN);
-  localStorage.removeItem(AUTH_STORAGE_KEYS.REFRESH_TOKEN);
-  localStorage.removeItem('refresh_token');
-  localStorage.removeItem(AUTH_STORAGE_KEYS.USER_ROLE);
-  localStorage.removeItem(AUTH_STORAGE_KEYS.ROLE);
-  localStorage.removeItem(AUTH_STORAGE_KEYS.EMPLOYEE_ID);
-  localStorage.removeItem('employee_id');
-  localStorage.removeItem('id');
-  localStorage.removeItem(AUTH_STORAGE_KEYS.EMPLOYEE_NAME);
-  localStorage.removeItem('employee_name');
-  localStorage.removeItem('name');
-  localStorage.removeItem(AUTH_STORAGE_KEYS.ALLOWED_SYSTEMS);
-  localStorage.removeItem(AUTH_STORAGE_KEYS.CONTACT_NUMBER);
-  localStorage.removeItem(AUTH_STORAGE_KEYS.SYSTEM_TOKENS);
-  localStorage.removeItem('contactNumber');
-  localStorage.removeItem('contact_number');
-  localStorage.removeItem('phoneNumber');
-  localStorage.removeItem('phone_number');
-  localStorage.removeItem('mobileNumber');
-  localStorage.removeItem('mobile_number');
-  localStorage.removeItem('contact');
-  localStorage.removeItem('phone');
-  localStorage.removeItem('mobile');
+  const tabId = ownerEmployeeId || getTabEmployeeId();
+  const sharedId = getSharedEmployeeId();
+
+  // Tabs that never owned a session (tabId empty) were effectively using the shared copy.
+  const ownsShared = !tabId || !sharedId || isSameAccount(tabId, sharedId);
+
+  for (const key of ALL_AUTH_KEYS) {
+    safeRemove('sessionStorage', key);
+    if (ownsShared) safeRemove('localStorage', key);
+  }
 }
 
 /**
@@ -507,6 +641,14 @@ export function getSubsystemRedirectUrl(
   }
   if (allowedSystems.length > 0) {
     params.set('allowedSystems', allowedSystems.join(','));
+  }
+  // Dual-token handoff: DMS/FOMS may hold a stale subsystem token, so also pass the live STARS
+  // token so they can recover via sso-exchange instead of bouncing to their own login page.
+  if (normalizedKey === 'dms' || normalizedKey === 'foms') {
+    const liveStarsToken = currentSession.systemTokens?.stars?.token || currentSession.authToken || '';
+    if (specificTokenPair?.token && liveStarsToken && liveStarsToken !== authToken) {
+      params.set('ssoToken', liveStarsToken);
+    }
   }
   params.set('system', normalizedKey);
 
