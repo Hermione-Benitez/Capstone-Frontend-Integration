@@ -293,13 +293,14 @@ export default function LoginPage() {
       fullName: fullName || cleanId,
     };
 
-    const systemTokens: NonNullable<AuthSession['systemTokens']> = {
-      stars: {
+    const systemTokens: NonNullable<AuthSession['systemTokens']> = {};
+    if (allowedList.includes('STARS') || isSuperAdmin(cleanId)) {
+      systemTokens.stars = {
         token: authToken || '',
         refreshToken: data.refreshToken || '',
         role: data.role || 'Staff',
-      },
-    };
+      };
+    }
 
     const COMPANION_AUTH_TIMEOUT_MS = 4000;
 

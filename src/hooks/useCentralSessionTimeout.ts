@@ -12,7 +12,7 @@ export function useCentralSessionTimeout(isAuthenticated: boolean) {
 
   const handleTimeout = useCallback(() => {
     const session = getStoredAuthSession();
-    const starsToken = session?.systemTokens?.stars?.token;
+    const starsToken = session?.systemTokens?.stars?.token || session?.authToken;
     if (starsToken) {
       try {
         const starsApi = getActiveBackendUrl('stars');

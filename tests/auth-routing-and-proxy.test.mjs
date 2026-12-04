@@ -484,4 +484,89 @@ describe('Capstone-Frontend-Integration Regression Tests', () => {
       );
     });
   });
+
+  describe('Phase 4: Central Portal Alignment & Optimization', () => {
+    it('LoginPage.tsx only attaches systemTokens.stars when STARS is in allowedList or user is superadmin', () => {
+      const loginSource = fs.readFileSync(
+        path.resolve(__dirname, '../src/pages/LoginPage.tsx'),
+        'utf-8'
+      );
+      assert.match(
+        loginSource,
+        /if\s*\(\s*allowedList\.includes\('STARS'\)\s*\|\|\s*isSuperAdmin\(cleanId\)\s*\)\s*\{\s*systemTokens\.stars\s*=/s,
+        'LoginPage.tsx must guard systemTokens.stars behind allowedList.includes("STARS") || isSuperAdmin(cleanId)'
+      );
+    });
+
+    it('PortalPage.tsx computes single-system status from allowedSystems/isSuperAdmin and revokes server sessions on handleLogout', () => {
+      const portalSource = fs.readFileSync(
+        path.resolve(__dirname, '../src/pages/PortalPage.tsx'),
+        'utf-8'
+      );
+      assert.doesNotMatch(
+        portalSource,
+        /hasMultipleStoredTokens/,
+        'PortalPage.tsx must not use Object.keys(systemTokens).length > 1 to classify multi-system users'
+      );
+      assert.match(
+        portalSource,
+        /\/api\/Auth\/logout\?reason=logged_out/,
+        'PortalPage.handleLogout must revoke STARS server session'
+      );
+      assert.match(
+        portalSource,
+        /\/api\/auth\/logout/,
+        'PortalPage.handleLogout must revoke DMS/FOMS server sessions'
+      );
+    });
+
+    it('PrivacyNoticePage.tsx uses getActiveBackendUrl("stars") and redirects single-system users directly to their subsystem', () => {
+      const privacySource = fs.readFileSync(
+        path.resolve(__dirname, '../src/pages/PrivacyNoticePage.tsx'),
+        'utf-8'
+      );
+      assert.doesNotMatch(
+        privacySource,
+        /STARS_API_URL/,
+        'PrivacyNoticePage.tsx must not use hardcoded STARS_API_URL'
+      );
+      assert.match(
+        privacySource,
+        /getActiveBackendUrl\('stars'\)/,
+        'PrivacyNoticePage.tsx must use getActiveBackendUrl("stars")'
+      );
+      assert.match(
+        privacySource,
+        /getPrimarySubsystem\(session\)/,
+        'PrivacyNoticePage.tsx must check getPrimarySubsystem(session) for 1-system direct redirect'
+      );
+      assert.match(
+        privacySource,
+        /redirectToSubsystem\(singleSubsystem,\s*session\)/,
+        'PrivacyNoticePage.tsx must redirect single-system users via redirectToSubsystem'
+      );
+    });
+
+    it('OnboardingPage.tsx skips redundant probes when core profile is prefilled and uses getActiveBackendUrl("stars")', () => {
+      const onboardingSource = fs.readFileSync(
+        path.resolve(__dirname, '../src/pages/OnboardingPage.tsx'),
+        'utf-8'
+      );
+      assert.doesNotMatch(
+        onboardingSource,
+        /STARS_API_URL/,
+        'OnboardingPage.tsx must not use hardcoded STARS_API_URL'
+      );
+      assert.match(
+        onboardingSource,
+        /hasPrefilledCoreProfile/,
+        'OnboardingPage.tsx must skip redundant profile probes when core profile is already prefilled'
+      );
+      assert.match(
+        onboardingSource,
+        /getActiveBackendUrl\('stars'\)/,
+        'OnboardingPage.tsx must use getActiveBackendUrl("stars")'
+      );
+    });
+  });
 });

@@ -22,7 +22,7 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import { getStoredAuthSession, saveAuthSession, extractContactNumber, normalizePhMobile } from '../utils/auth';
-import { STARS_API_URL } from '../config/env';
+import { getActiveBackendUrl } from '../utils/loadBalancer';
 import './LoginPage.css';
 import './OnboardingPage.css';
 
@@ -178,8 +178,15 @@ export default function OnboardingPage() {
       setIsPrefilled(true);
     }
 
-    // 3. Probe from STARS backend APIs if employeeId or authToken is available
-    if (empId || session?.authToken) {
+    const hasPrefilledCoreProfile = Boolean(
+      (candidate?.firstName || urlFirstName) &&
+      (candidate?.lastName || urlLastName) &&
+      initialContact
+    );
+
+    // 3. Probe from STARS backend APIs only when core profile fields are missing
+    if (!hasPrefilledCoreProfile && (empId || session?.authToken)) {
+      const starsApi = getActiveBackendUrl('stars');
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
       };
@@ -189,7 +196,7 @@ export default function OnboardingPage() {
 
       // Probe A: /api/Auth/me (Returns full UserResponseDTO with ContactNumber in STARS)
       if (session?.authToken && system === 'stars') {
-        fetch(`${STARS_API_URL}/api/Auth/me`, { headers })
+        fetch(`${starsApi}/api/Auth/me`, { headers })
           .then((res) => (res.ok ? res.json() : null))
           .then((raw) => {
             const data = raw?.data || raw;
@@ -222,7 +229,7 @@ export default function OnboardingPage() {
 
       // Probe B: /api/User/employee-number/{empId}
       if (empId && session?.authToken && system === 'stars') {
-        fetch(`${STARS_API_URL}/api/User/employee-number/${encodeURIComponent(empId)}`, { headers })
+        fetch(`${starsApi}/api/User/employee-number/${encodeURIComponent(empId)}`, { headers })
           .then((res) => (res.ok ? res.json() : null))
           .then((raw) => {
             const data = raw?.data || raw;
@@ -255,7 +262,7 @@ export default function OnboardingPage() {
 
       // Probe C: onboarding-status
       if (empId) {
-        fetch(`${STARS_API_URL}/api/Auth/onboarding-status/${encodeURIComponent(empId)}`, { headers })
+        fetch(`${starsApi}/api/Auth/onboarding-status/${encodeURIComponent(empId)}`, { headers })
           .then((res) => (res.ok ? res.json() : null))
           .then((raw) => {
             const data = raw?.data || raw;
@@ -395,9 +402,10 @@ export default function OnboardingPage() {
 
     try {
       const empId = (employeeIdParam || session?.employeeId || '').trim();
+      const starsApi = getActiveBackendUrl('stars');
 
       // Master centralized onboarding & password synchronization across all provisioned systems
-      const res = await fetch(`${STARS_API_URL}/api/Auth/complete-onboarding`, {
+      const res = await fetch(`${starsApi}/api/Auth/complete-onboarding`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -407,7 +415,9 @@ export default function OnboardingPage() {
           currentPassword,
           newPassword,
           firstName: firstName.trim(),
+          middleName: middleName.trim() || undefined,
           lastName: lastName.trim(),
+          suffix: suffix.trim() || undefined,
           contactNumber: contactNumber.trim(),
         }),
       });
@@ -419,8 +429,78 @@ export default function OnboardingPage() {
         return;
       }
 
+      // Silently re-login to obtain fresh non-revoked tokens after complete-onboarding revokes the temp session
+      const updatedSystemTokens = { ...(session?.systemTokens || {}) };
+      let freshAuthToken = session?.authToken;
+
+      try {
+        const [starsLoginRes, dmsLoginRes, fomsLoginRes] = await Promise.all([
+          fetch(`${starsApi}/api/Auth/login`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ employeeNumber: empId, password: newPassword }),
+          }).catch(() => null),
+          updatedSystemTokens.dms
+            ? fetch(`${getActiveBackendUrl('dms')}/api/auth/login`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ employeeId: empId, username: empId, identifier: empId, password: newPassword }),
+              }).catch(() => null)
+            : Promise.resolve(null),
+          updatedSystemTokens.foms
+            ? fetch(`${getActiveBackendUrl('foms')}/api/auth/login`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username: empId, password: newPassword }),
+              }).catch(() => null)
+            : Promise.resolve(null),
+        ]);
+
+        if (starsLoginRes?.ok) {
+          const starsRaw = await starsLoginRes.json().catch(() => null);
+          const starsData = starsRaw?.data || starsRaw;
+          const newToken = starsData?.accessToken || starsData?.token;
+          if (newToken) {
+            freshAuthToken = newToken;
+            if (updatedSystemTokens.stars) {
+              updatedSystemTokens.stars = {
+                ...updatedSystemTokens.stars,
+                token: newToken,
+                refreshToken: starsData?.refreshToken || updatedSystemTokens.stars.refreshToken || '',
+              };
+            }
+          }
+        }
+
+        if (dmsLoginRes?.ok && updatedSystemTokens.dms) {
+          const dmsData = await dmsLoginRes.json().catch(() => null);
+          if (dmsData?.token) {
+            updatedSystemTokens.dms = {
+              ...updatedSystemTokens.dms,
+              token: dmsData.token,
+              refreshToken: dmsData.refreshToken || updatedSystemTokens.dms.refreshToken || '',
+            };
+          }
+        }
+
+        if (fomsLoginRes?.ok && updatedSystemTokens.foms) {
+          const fomsData = await fomsLoginRes.json().catch(() => null);
+          if (fomsData?.token) {
+            updatedSystemTokens.foms = {
+              ...updatedSystemTokens.foms,
+              token: fomsData.token,
+              refreshToken: fomsData.refreshToken || updatedSystemTokens.foms.refreshToken || '',
+            };
+          }
+        }
+      } catch {
+        // best-effort silent re-login
+      }
+
       // Record profile and password completion in session
       saveAuthSession({
+        authToken: freshAuthToken,
+        systemTokens: updatedSystemTokens,
         employeeName: `${firstName} ${lastName}`.trim(),
         contactNumber: contactNumber.trim(),
       });

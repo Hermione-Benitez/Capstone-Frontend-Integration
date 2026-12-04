@@ -15,6 +15,7 @@ import {
   type AuthSession,
 } from '../utils/auth';
 import { useCentralSessionTimeout } from '../hooks/useCentralSessionTimeout';
+import { getActiveBackendUrl } from '../utils/loadBalancer';
 
 export const PortalPage: React.FC = () => {
   const navigate = useNavigate();
@@ -88,10 +89,8 @@ export const PortalPage: React.FC = () => {
               : [originSystem ? originSystem.toUpperCase() : 'STARS']);
 
       const existingStoredSession = getStoredAuthSession();
-      const hasMultipleStoredTokens = Object.keys(existingStoredSession?.systemTokens || {}).length > 1;
 
       const isMultiSystemUser =
-        hasMultipleStoredTokens ||
         fallbackAllowed.length > 1 ||
         isSuper;
 
@@ -188,6 +187,55 @@ export const PortalPage: React.FC = () => {
   };
 
   const handleLogout = () => {
+    const currentSession = session || getStoredAuthSession();
+    const starsToken = currentSession?.systemTokens?.stars?.token || currentSession?.authToken;
+    const dmsRefreshToken = currentSession?.systemTokens?.dms?.refreshToken;
+    const fomsRefreshToken = currentSession?.systemTokens?.foms?.refreshToken;
+
+    if (starsToken) {
+      try {
+        const starsApi = getActiveBackendUrl('stars');
+        fetch(`${starsApi}/api/Auth/logout?reason=logged_out`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${starsToken}`,
+          },
+          keepalive: true,
+        }).catch(() => {});
+      } catch {
+        // best-effort
+      }
+    }
+
+    if (dmsRefreshToken) {
+      try {
+        const dmsApi = getActiveBackendUrl('dms');
+        fetch(`${dmsApi}/api/auth/logout`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refreshToken: dmsRefreshToken }),
+          keepalive: true,
+        }).catch(() => {});
+      } catch {
+        // best-effort
+      }
+    }
+
+    if (fomsRefreshToken) {
+      try {
+        const fomsApi = getActiveBackendUrl('foms');
+        fetch(`${fomsApi}/api/auth/logout`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refreshToken: fomsRefreshToken }),
+          keepalive: true,
+        }).catch(() => {});
+      } catch {
+        // best-effort
+      }
+    }
+
     clearAuthSession();
     navigate('/login?action=logout&reason=logged_out', { replace: true });
   };
