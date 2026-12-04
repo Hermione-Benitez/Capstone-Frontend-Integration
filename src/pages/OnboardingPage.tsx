@@ -429,17 +429,32 @@ export default function OnboardingPage() {
         return;
       }
 
-      // Silently re-login to obtain fresh non-revoked tokens after complete-onboarding revokes the temp session
+      // Adopt atomic session tokens from complete-onboarding when present; fall back to silent re-login otherwise
       const updatedSystemTokens = { ...(session?.systemTokens || {}) };
-      let freshAuthToken = session?.authToken;
+      const onboardingData = raw?.data && typeof raw.data === 'object' ? raw.data : null;
+      const atomicStarsToken: string | undefined = onboardingData?.accessToken || onboardingData?.token;
+      const atomicStarsRefreshToken: string | undefined = onboardingData?.refreshToken;
+
+      let freshAuthToken = atomicStarsToken || session?.authToken;
+      let freshRefreshToken = atomicStarsRefreshToken || session?.refreshToken;
+
+      if (atomicStarsToken && updatedSystemTokens.stars) {
+        updatedSystemTokens.stars = {
+          ...updatedSystemTokens.stars,
+          token: atomicStarsToken,
+          refreshToken: atomicStarsRefreshToken || updatedSystemTokens.stars.refreshToken || '',
+        };
+      }
 
       try {
         const [starsLoginRes, dmsLoginRes, fomsLoginRes] = await Promise.all([
-          fetch(`${starsApi}/api/Auth/login`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ employeeNumber: empId, password: newPassword }),
-          }).catch(() => null),
+          !atomicStarsToken
+            ? fetch(`${starsApi}/api/Auth/login`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ identifier: empId, employeeNumber: empId, password: newPassword }),
+              }).catch(() => null)
+            : Promise.resolve(null),
           updatedSystemTokens.dms
             ? fetch(`${getActiveBackendUrl('dms')}/api/auth/login`, {
                 method: 'POST',
@@ -462,6 +477,7 @@ export default function OnboardingPage() {
           const newToken = starsData?.accessToken || starsData?.token;
           if (newToken) {
             freshAuthToken = newToken;
+            freshRefreshToken = starsData?.refreshToken || freshRefreshToken;
             if (updatedSystemTokens.stars) {
               updatedSystemTokens.stars = {
                 ...updatedSystemTokens.stars,
@@ -485,11 +501,13 @@ export default function OnboardingPage() {
 
         if (fomsLoginRes?.ok && updatedSystemTokens.foms) {
           const fomsData = await fomsLoginRes.json().catch(() => null);
-          if (fomsData?.token) {
+          const fomsToken = fomsData?.data?.accessToken || fomsData?.accessToken || fomsData?.token;
+          const fomsRefresh = fomsData?.data?.refreshToken || fomsData?.refreshToken;
+          if (fomsToken) {
             updatedSystemTokens.foms = {
               ...updatedSystemTokens.foms,
-              token: fomsData.token,
-              refreshToken: fomsData.refreshToken || updatedSystemTokens.foms.refreshToken || '',
+              token: fomsToken,
+              refreshToken: fomsRefresh || updatedSystemTokens.foms.refreshToken || '',
             };
           }
         }
@@ -500,6 +518,7 @@ export default function OnboardingPage() {
       // Record profile and password completion in session
       saveAuthSession({
         authToken: freshAuthToken,
+        refreshToken: freshRefreshToken,
         systemTokens: updatedSystemTokens,
         employeeName: `${firstName} ${lastName}`.trim(),
         contactNumber: contactNumber.trim(),

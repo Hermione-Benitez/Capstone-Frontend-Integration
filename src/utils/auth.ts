@@ -1,4 +1,5 @@
 import { STARS_URL, SUBSYSTEM_URLS } from '../config/env';
+import { getActiveBackendUrl } from './loadBalancer';
 
 export interface SubsystemTokenPair {
   token: string;
@@ -602,5 +603,85 @@ export function getPrimarySubsystem(
 ): ('dms' | 'stars' | 'foms') | null {
   const allowed = resolveAllowedSystems(session);
   return allowed.length === 1 ? allowed[0] : null;
+}
+
+/**
+ * Best-effort, parallel server-side session revocation across STARS, DMS, and FOMS.
+ * Uses keepalive: true so requests survive immediate page navigation.
+ */
+export async function revokeCentralSessions(
+  session?: Partial<AuthSession> | null,
+  reason = 'logout',
+  options?: { skipSystem?: string }
+): Promise<void> {
+  if (!session || typeof fetch !== 'function') return;
+
+  const skip = options?.skipSystem?.trim().toLowerCase();
+  const tasks: Promise<unknown>[] = [];
+
+  const starsToken = session.systemTokens?.stars?.token || session.authToken;
+  if (starsToken && skip !== 'stars') {
+    try {
+      const starsApi = getActiveBackendUrl('stars');
+      tasks.push(
+        fetch(`${starsApi}/api/Auth/logout?reason=${encodeURIComponent(reason)}`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${starsToken}`,
+          },
+          keepalive: true,
+        }).catch(() => {})
+      );
+    } catch {
+      // ignore URL resolution errors
+    }
+  }
+
+  const dmsRefresh = session.systemTokens?.dms?.refreshToken;
+  if (dmsRefresh && skip !== 'dms') {
+    try {
+      const dmsApi = getActiveBackendUrl('dms');
+      const dmsToken = session.systemTokens?.dms?.token;
+      tasks.push(
+        fetch(`${dmsApi}/api/auth/logout`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(dmsToken ? { Authorization: `Bearer ${dmsToken}` } : {}),
+          },
+          body: JSON.stringify({ refreshToken: dmsRefresh }),
+          keepalive: true,
+        }).catch(() => {})
+      );
+    } catch {
+      // ignore
+    }
+  }
+
+  const fomsRefresh = session.systemTokens?.foms?.refreshToken;
+  if (fomsRefresh && skip !== 'foms') {
+    try {
+      const fomsApi = getActiveBackendUrl('foms');
+      const fomsToken = session.systemTokens?.foms?.token;
+      tasks.push(
+        fetch(`${fomsApi}/api/auth/logout`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(fomsToken ? { Authorization: `Bearer ${fomsToken}` } : {}),
+          },
+          body: JSON.stringify({ refreshToken: fomsRefresh }),
+          keepalive: true,
+        }).catch(() => {})
+      );
+    } catch {
+      // ignore
+    }
+  }
+
+  if (tasks.length > 0) {
+    await Promise.allSettled(tasks);
+  }
 }
 

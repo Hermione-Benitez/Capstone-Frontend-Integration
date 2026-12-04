@@ -304,10 +304,12 @@ describe('Capstone-Frontend-Integration Regression Tests', () => {
       assert.ok(loginSource.includes("reason === 'session_terminated'"), 'Should handle session_terminated reason');
     });
 
-    it('notifies STARS /api/Auth/logout?reason=inactivity on /portal idle timeout only when STARS token exists', () => {
-      assert.ok(timeoutHookSource.includes('session?.systemTokens?.stars?.token'), 'Should check for STARS token');
-      assert.ok(timeoutHookSource.includes('/api/Auth/logout?reason=inactivity'), 'Should notify STARS logout with reason=inactivity');
-      assert.ok(timeoutHookSource.includes('keepalive: true'), 'Should send inactivity logout with keepalive: true');
+    it('notifies STARS /api/Auth/logout?reason=inactivity on /portal idle timeout via revokeCentralSessions', () => {
+      const authUtilSource = fs.readFileSync(path.resolve(rootDir, 'src/utils/auth.ts'), 'utf-8');
+      assert.ok(timeoutHookSource.includes("revokeCentralSessions(getStoredAuthSession(), 'inactivity')"), 'Should call revokeCentralSessions with inactivity reason');
+      assert.ok(authUtilSource.includes('session.systemTokens?.stars?.token'), 'revokeCentralSessions should check for STARS token');
+      assert.ok(authUtilSource.includes('/api/Auth/logout?reason=${encodeURIComponent(reason)}'), 'revokeCentralSessions should notify STARS logout with reason');
+      assert.ok(authUtilSource.includes('keepalive: true'), 'revokeCentralSessions should send logout with keepalive: true');
     });
   });
 
@@ -510,13 +512,8 @@ describe('Capstone-Frontend-Integration Regression Tests', () => {
       );
       assert.match(
         portalSource,
-        /\/api\/Auth\/logout\?reason=logged_out/,
-        'PortalPage.handleLogout must revoke STARS server session'
-      );
-      assert.match(
-        portalSource,
-        /\/api\/auth\/logout/,
-        'PortalPage.handleLogout must revoke DMS/FOMS server sessions'
+        /revokeCentralSessions\(currentSession,\s*'logged_out'\)/,
+        'PortalPage.handleLogout must revoke STARS, DMS, and FOMS server sessions via revokeCentralSessions'
       );
     });
 
@@ -566,6 +563,71 @@ describe('Capstone-Frontend-Integration Regression Tests', () => {
         onboardingSource,
         /getActiveBackendUrl\('stars'\)/,
         'OnboardingPage.tsx must use getActiveBackendUrl("stars")'
+      );
+    });
+  });
+
+  describe('Onboarding Token Continuity, Privacy Guard & Full SLO Revocation (RC-1, RC-2, RC-3)', () => {
+    const authUtilSource = fs.readFileSync(path.resolve(rootDir, 'src/utils/auth.ts'), 'utf-8');
+    const loginSource = fs.readFileSync(path.resolve(rootDir, 'src/pages/LoginPage.tsx'), 'utf-8');
+    const portalSource = fs.readFileSync(path.resolve(rootDir, 'src/pages/PortalPage.tsx'), 'utf-8');
+    const onboardingSource = fs.readFileSync(path.resolve(rootDir, 'src/pages/OnboardingPage.tsx'), 'utf-8');
+    const privacySource = fs.readFileSync(path.resolve(rootDir, 'src/pages/PrivacyNoticePage.tsx'), 'utf-8');
+
+    it('RC-1: OnboardingPage adopts atomic tokens from complete-onboarding, includes identifier in fallback login, extracts FOMS tokens, and persists refreshToken', () => {
+      assert.ok(
+        onboardingSource.includes('onboardingData?.accessToken || onboardingData?.token'),
+        'Should adopt atomic STARS accessToken from complete-onboarding response'
+      );
+      assert.ok(
+        onboardingSource.includes('!atomicStarsToken'),
+        'Should skip redundant STARS /api/Auth/login when complete-onboarding returns an atomic token'
+      );
+      assert.ok(
+        onboardingSource.includes('identifier: empId, employeeNumber: empId, password: newPassword'),
+        'Fallback STARS /api/Auth/login must include required identifier field'
+      );
+      assert.ok(
+        onboardingSource.includes('fomsData?.data?.accessToken || fomsData?.accessToken || fomsData?.token'),
+        'FOMS silent re-login must extract nested data.accessToken or accessToken or token'
+      );
+      assert.ok(
+        onboardingSource.includes('refreshToken: freshRefreshToken'),
+        'saveAuthSession must persist top-level refreshToken'
+      );
+    });
+
+    it('RC-2: PrivacyNoticePage checks res.ok on /api/Auth/accept-terms and redirects on 401 instead of silently proceeding', () => {
+      assert.ok(
+        privacySource.includes('if (res.status === 401)'),
+        'PrivacyNoticePage must handle 401 from /api/Auth/accept-terms'
+      );
+      assert.ok(
+        privacySource.includes('/login?action=logout&reason=session_expired'),
+        'PrivacyNoticePage must redirect to /login?action=logout&reason=session_expired on 401'
+      );
+      assert.ok(
+        privacySource.includes('if (!res.ok)'),
+        'PrivacyNoticePage must check res.ok before navigating'
+      );
+    });
+
+    it('RC-3: revokeCentralSessions is exported in auth.ts and invoked before clearAuthSession on SLO and logout', () => {
+      assert.ok(
+        authUtilSource.includes('export async function revokeCentralSessions('),
+        'auth.ts must export revokeCentralSessions'
+      );
+      assert.ok(
+        loginSource.includes('revokeCentralSessions(getStoredAuthSession()'),
+        'LoginPage must call revokeCentralSessions on ?action=logout'
+      );
+      assert.ok(
+        portalSource.includes('revokeCentralSessions(getStoredAuthSession()'),
+        'PortalPage must call revokeCentralSessions on ?action=logout'
+      );
+      assert.ok(
+        portalSource.includes("revokeCentralSessions(currentSession, 'logged_out')"),
+        'PortalPage.handleLogout must call revokeCentralSessions'
       );
     });
   });
