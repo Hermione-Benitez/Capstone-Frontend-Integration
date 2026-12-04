@@ -9,8 +9,13 @@ import {
   Check,
   Globe,
 } from 'lucide-react';
-import { getStoredAuthSession } from '../utils/auth';
-import { STARS_API_URL } from '../config/env';
+import {
+  getStoredAuthSession,
+  getPrimarySubsystem,
+  isSuperAdmin,
+  redirectToSubsystem,
+} from '../utils/auth';
+import { getActiveBackendUrl } from '../utils/loadBalancer';
 import './LoginPage.css';
 import './OnboardingPage.css';
 
@@ -41,7 +46,8 @@ export default function PrivacyNoticePage() {
     try {
       const token = session?.authToken;
       if (token) {
-        await fetch(`${STARS_API_URL}/api/Auth/accept-terms`, {
+        const starsApi = getActiveBackendUrl('stars');
+        await fetch(`${starsApi}/api/Auth/accept-terms`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -51,6 +57,12 @@ export default function PrivacyNoticePage() {
         }).catch(() => {
           /* best-effort fallback */
         });
+      }
+
+      const singleSubsystem = getPrimarySubsystem(session);
+      if (singleSubsystem && !isSuperAdmin(session?.employeeId || '')) {
+        redirectToSubsystem(singleSubsystem, session);
+        return;
       }
 
       // Route to Central Landing Page /portal
