@@ -205,10 +205,10 @@ describe('Capstone-Frontend-Integration Regression Tests', () => {
   });
 
   describe('Parallel Bounded Companion Auth & Onboarding-Only Profile Fallback (FE-1 & FE-2)', () => {
-    it('executes DMS and FOMS companion auth concurrently via Promise.allSettled with 4000ms bounded timeout', () => {
+    it('executes DMS and FOMS companion auth concurrently via Promise.allSettled with 8000ms bounded timeout', () => {
       const loginPath = path.resolve(process.cwd(), 'src/pages/LoginPage.tsx');
       const loginSource = fs.readFileSync(loginPath, 'utf-8');
-      assert.ok(loginSource.includes('COMPANION_AUTH_TIMEOUT_MS = 4000'), 'Should define 4000ms companion auth timeout');
+      assert.ok(loginSource.includes('COMPANION_AUTH_TIMEOUT_MS = 8000'), 'Should define 8000ms companion auth timeout');
       assert.ok(loginSource.includes('authenticateCompanionDms'), 'Should extract authenticateCompanionDms helper');
       assert.ok(loginSource.includes('authenticateCompanionFoms'), 'Should extract authenticateCompanionFoms helper');
       assert.ok(loginSource.includes('Promise.allSettled(companionTasks)'), 'Should run companion auth concurrently via Promise.allSettled');
