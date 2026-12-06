@@ -178,7 +178,8 @@ describe('Phase 3.1 - dual-token handoff (ssoToken)', () => {
 });
 
 describe('Phase 3.2 - companion auth failover and onboarding refresh (source checks)', () => {
-  const login = read('src/pages/LoginPage.tsx');
+  // Companion auth moved from LoginPage.tsx into the shared post-MFA helper.
+  const login = read('src/utils/mfaAuthFlow.ts');
   const onboarding = read('src/pages/OnboardingPage.tsx');
 
   it('raises the companion auth timeout to 8000ms', () => {

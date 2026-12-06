@@ -1,8 +1,10 @@
 import { test, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import ts from 'typescript';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -206,8 +208,8 @@ describe('Capstone-Frontend-Integration Regression Tests', () => {
 
   describe('Parallel Bounded Companion Auth & Onboarding-Only Profile Fallback (FE-1 & FE-2)', () => {
     it('executes DMS and FOMS companion auth concurrently via Promise.allSettled with 8000ms bounded timeout', () => {
-      const loginPath = path.resolve(process.cwd(), 'src/pages/LoginPage.tsx');
-      const loginSource = fs.readFileSync(loginPath, 'utf-8');
+      const flowPath = path.resolve(rootDir, 'src/utils/mfaAuthFlow.ts');
+      const loginSource = fs.readFileSync(flowPath, 'utf-8');
       assert.ok(loginSource.includes('COMPANION_AUTH_TIMEOUT_MS = 8000'), 'Should define 8000ms companion auth timeout');
       assert.ok(loginSource.includes('authenticateCompanionDms'), 'Should extract authenticateCompanionDms helper');
       assert.ok(loginSource.includes('authenticateCompanionFoms'), 'Should extract authenticateCompanionFoms helper');
@@ -215,11 +217,13 @@ describe('Capstone-Frontend-Integration Regression Tests', () => {
     });
 
     it('gates /api/Auth/me probe to onboarding only and removes redundant employee-number and onboarding-status calls', () => {
-      const loginPath = path.resolve(process.cwd(), 'src/pages/LoginPage.tsx');
-      const loginSource = fs.readFileSync(loginPath, 'utf-8');
-      assert.ok(loginSource.includes('data.isPasswordChanged === false && (!contact || !firstName || !lastName)'), 'Should gate /api/Auth/me probe to onboarding only');
-      assert.equal(loginSource.includes('/api/User/employee-number/'), false, 'Should not call redundant /api/User/employee-number/ on login hot path');
-      assert.equal(loginSource.includes('/api/Auth/onboarding-status/'), false, 'Should not call redundant /api/Auth/onboarding-status/ on login hot path');
+      const loginSource = fs.readFileSync(path.resolve(rootDir, 'src/pages/LoginPage.tsx'), 'utf-8');
+      const flowSource = fs.readFileSync(path.resolve(rootDir, 'src/utils/mfaAuthFlow.ts'), 'utf-8');
+      assert.ok(flowSource.includes('data.isPasswordChanged === false && (!contact || !firstName || !lastName)'), 'Should gate /api/Auth/me probe to onboarding only');
+      for (const source of [loginSource, flowSource]) {
+        assert.equal(source.includes('/api/User/employee-number/'), false, 'Should not call redundant /api/User/employee-number/ on login hot path');
+        assert.equal(source.includes('/api/Auth/onboarding-status/'), false, 'Should not call redundant /api/Auth/onboarding-status/ on login hot path');
+      }
     });
 
     it('preserves terminal deactivated/locked STARS account guard', () => {
@@ -229,74 +233,73 @@ describe('Capstone-Frontend-Integration Regression Tests', () => {
     });
   });
 
-  describe('Unified Login Device Approval Waiting, Cancel Sync & Post-Approval Routing (Phase 3)', () => {
-    const loginPath = path.resolve(rootDir, 'src/pages/LoginPage.tsx');
-    const loginSource = fs.readFileSync(loginPath, 'utf-8');
-    const timeoutHookPath = path.resolve(rootDir, 'src/hooks/useCentralSessionTimeout.ts');
-    const timeoutHookSource = fs.readFileSync(timeoutHookPath, 'utf-8');
+  describe('Unified Login STARS Email OTP MFA Redirect & SLO Reasons (Phase 5)', () => {
+    const loginSource = fs.readFileSync(path.resolve(rootDir, 'src/pages/LoginPage.tsx'), 'utf-8');
+    const timeoutHookSource = fs.readFileSync(path.resolve(rootDir, 'src/hooks/useCentralSessionTimeout.ts'), 'utf-8');
 
-    it('gates waiting view strictly on requiresApproval === true && approvalRequestId && approvalToken', () => {
+    it('routes to /login/confirm strictly on requiresMfa === true && mfaChallengeId && mfaChallengeToken', () => {
       assert.ok(
-        loginSource.includes('data.requiresApproval === true && data.approvalRequestId && data.approvalToken'),
-        'Must only enter waiting view when backend explicitly returns requiresApproval: true with requestId and token'
+        loginSource.includes('data.requiresMfa === true && data.mfaChallengeId && data.mfaChallengeToken'),
+        'Must only enter the OTP step when STARS explicitly returns requiresMfa with a challenge id and token'
       );
-      assert.ok(
-        loginSource.includes('setPendingApproval({'),
-        'Should store pendingApproval state without saving empty-token session'
-      );
+      assert.ok(loginSource.includes('setPendingMfaChallenge({'), 'Should store the pending challenge in memory');
+      assert.ok(loginSource.includes("navigate('/login/confirm'"), 'Should navigate to /login/confirm');
     });
 
-    it('keeps DMS-only, FOMS-only, and non-approval STARS responses bypassing the waiting view', () => {
+    it('fires zero DMS/FOMS companion calls and saves no session before MFA verification', () => {
+      const mfaBranch = loginSource.indexOf('data.requiresMfa === true');
+      const completeCall = loginSource.indexOf('await completeStarsLogin(data, candidate');
+      assert.ok(mfaBranch > -1 && completeCall > mfaBranch, 'The MFA branch must return before completeStarsLogin runs');
+      const branchSource = loginSource.slice(mfaBranch, completeCall);
+      assert.ok(branchSource.includes('return;'), 'The MFA branch must return early');
+      assert.equal(branchSource.includes('saveAuthSession'), false, 'No session may be saved before MFA verification');
+      assert.equal(branchSource.includes("getBackendCandidates('dms')"), false, 'No DMS call before MFA verification');
+      assert.equal(branchSource.includes("getBackendCandidates('foms')"), false, 'No FOMS call before MFA verification');
+      assert.equal(loginSource.includes('authenticateCompanionDms'), false, 'Companion auth lives only in the shared post-MFA helper');
+    });
+
+    it('never lets an incomplete requiresMfa response fall through to onboarding/session handling', () => {
+      const guard = loginSource.indexOf('if (data.requiresMfa === true) {');
+      const completeCall = loginSource.indexOf('await completeStarsLogin(data, candidate');
+      assert.ok(guard > -1 && completeCall > guard, 'A bare requiresMfa guard must run before completeStarsLogin');
+      assert.ok(loginSource.slice(guard, completeCall).includes('return;'), 'The guard must return early');
+    });
+
+    it('passes only the challenge id through router history (no password or challenge token in history.state)', () => {
+      const match = loginSource.match(/navigate\('\/login\/confirm',\s*\{\s*state:\s*\{([^}]*)\}/);
+      assert.ok(match, 'navigate(/login/confirm) must pass router state');
+      assert.match(match[1], /mfaChallengeId/);
+      assert.doesNotMatch(match[1], /password|mfaChallengeToken/i);
+      assert.ok(loginSource.includes("setPassword('')"), 'Password field must be cleared once the password step passes');
+    });
+
+    it('keeps DMS-only, FOMS-only, and non-MFA STARS responses on their existing paths', () => {
       const evaluateLoginResponse = (res) => {
-        if (res.requiresApproval === true && res.approvalRequestId && res.approvalToken) {
-          return { action: 'wait_for_approval', savedSession: false, redirected: false };
+        if (res.requiresMfa === true && res.mfaChallengeId && res.mfaChallengeToken) {
+          return { action: 'confirm_mfa', savedSession: false, companionCalls: 0 };
         }
-        return { action: 'complete_login', savedSession: true, redirected: true };
+        return { action: 'complete_login', savedSession: true };
       };
 
       assert.deepEqual(
-        evaluateLoginResponse({ requiresApproval: true, approvalRequestId: 'req-1', approvalToken: 'tok-1', accessToken: '' }),
-        { action: 'wait_for_approval', savedSession: false, redirected: false }
+        evaluateLoginResponse({ requiresMfa: true, mfaChallengeId: 'c-1', mfaChallengeToken: 't-1', accessToken: '' }),
+        { action: 'confirm_mfa', savedSession: false, companionCalls: 0 }
       );
       assert.deepEqual(
-        evaluateLoginResponse({ accessToken: 'stars-jwt', allowedSystems: 'STARS' }),
-        { action: 'complete_login', savedSession: true, redirected: true }
+        evaluateLoginResponse({ requiresMfa: true, mfaChallengeId: 'c-1' }),
+        { action: 'complete_login', savedSession: true },
+        'A malformed MFA response without a token must not enter the OTP step'
       );
-      assert.deepEqual(
-        evaluateLoginResponse({ token: 'dms-jwt', role: 'ADMIN' }),
-        { action: 'complete_login', savedSession: true, redirected: true }
-      );
-      assert.deepEqual(
-        evaluateLoginResponse({ accessToken: 'foms-jwt', user: { role: 'Accountant' } }),
-        { action: 'complete_login', savedSession: true, redirected: true }
-      );
+      assert.deepEqual(evaluateLoginResponse({ accessToken: 'stars-jwt', allowedSystems: 'STARS' }), { action: 'complete_login', savedSession: true });
+      assert.deepEqual(evaluateLoginResponse({ token: 'dms-jwt', role: 'ADMIN' }), { action: 'complete_login', savedSession: true });
+      assert.deepEqual(evaluateLoginResponse({ accessToken: 'foms-jwt', user: { role: 'Accountant' } }), { action: 'complete_login', savedSession: true });
     });
 
-    it('polls /api/Auth/login-approval/status every 2000ms and handles Approved, Denied, Expired, and Cancelled transitions', () => {
-      assert.ok(loginSource.includes('APPROVAL_POLL_INTERVAL_MS = 2000'), 'Should poll every 2000ms');
-      assert.ok(loginSource.includes('/api/Auth/login-approval/status'), 'Should poll login-approval/status');
-      assert.ok(
-        loginSource.includes("payload.status === 'Approved' && payload.auth"),
-        'Should trigger post-approval completion on Approved with auth payload'
-      );
-      assert.ok(
-        loginSource.includes("payload.status === 'Denied' || payload.status === 'Expired' || payload.status === 'Cancelled'"),
-        'Should handle Denied, Expired, and Cancelled terminal states'
-      );
-      assert.ok(
-        loginSource.includes('completeStarsLogin('),
-        'Should route automatically via completeStarsLogin upon approval'
-      );
-    });
-
-    it('invokes /api/Auth/login-approval/cancel with { requestId, approvalToken } and keepalive on cancel and pagehide', () => {
-      assert.ok(loginSource.includes('/api/Auth/login-approval/cancel'), 'Should call login-approval/cancel');
-      assert.ok(loginSource.includes('keepalive: true'), 'Should use keepalive: true for cancel beacon');
-      assert.ok(loginSource.includes("window.addEventListener('pagehide'"), 'Should register pagehide listener for tab close cleanup');
-      assert.ok(
-        loginSource.includes('requestId: approval.requestId') && loginSource.includes('approvalToken: approval.approvalToken'),
-        'Cancel payload must include requestId and approvalToken'
-      );
+    it('leaves the DMS (Path #2) and FOMS (Path #3) fallback logins intact', () => {
+      assert.ok(loginSource.includes('// 2. Fallback: Authenticate via DMS for legacy accounts not yet synced'));
+      assert.ok(loginSource.includes('// 3. Fallback: Authenticate via FOMS for legacy accounts not yet synced'));
+      assert.ok(loginSource.includes('if (!authSuccess && !starsRecognizedFailure)'));
+      assert.ok(loginSource.includes('// Authentication Successful (DMS/FOMS fallback path)'));
     });
 
     it('handles session_revoked and session_terminated SLO reasons with warning banners', () => {
@@ -310,6 +313,241 @@ describe('Capstone-Frontend-Integration Regression Tests', () => {
       assert.ok(authUtilSource.includes('session.systemTokens?.stars?.token'), 'revokeCentralSessions should check for STARS token');
       assert.ok(authUtilSource.includes('/api/Auth/logout?reason=${encodeURIComponent(reason)}'), 'revokeCentralSessions should notify STARS logout with reason');
       assert.ok(authUtilSource.includes('keepalive: true'), 'revokeCentralSessions should send logout with keepalive: true');
+    });
+
+    it('has zero Multi-Session Login Approval remnants anywhere in src/', () => {
+      const walk = (dir) =>
+        fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+          const full = path.join(dir, entry.name);
+          return entry.isDirectory() ? walk(full) : /\.(tsx?|css)$/.test(entry.name) ? [full] : [];
+        });
+      const forbidden = ['/login-approval', 'pending-login-approvals', 'requiresApproval', 'approvalToken', 'APPROVAL_POLL_INTERVAL_MS', 'approval-waiting-view'];
+      for (const file of walk(path.resolve(rootDir, 'src'))) {
+        const source = fs.readFileSync(file, 'utf-8');
+        for (const token of forbidden) {
+          assert.equal(source.includes(token), false, `${path.relative(rootDir, file)} still references ${token}`);
+        }
+      }
+    });
+  });
+
+  describe('Unified Portal /login/confirm Confirmation Page (Phase 5)', () => {
+    const appSource = fs.readFileSync(path.resolve(rootDir, 'src/App.tsx'), 'utf-8');
+    const confirmSource = fs.readFileSync(path.resolve(rootDir, 'src/pages/LoginConfirmationPage.tsx'), 'utf-8');
+    const confirmCss = fs.readFileSync(path.resolve(rootDir, 'src/pages/LoginConfirmationPage.css'), 'utf-8');
+    const flowSource = fs.readFileSync(path.resolve(rootDir, 'src/utils/mfaAuthFlow.ts'), 'utf-8');
+
+    it('lazy-loads and registers the /login/confirm route', () => {
+      assert.ok(appSource.includes('const LoginConfirmationPage = lazy(() => import("./pages/LoginConfirmationPage"));'));
+      assert.ok(appSource.includes('<Route path="/login/confirm" element={<LoginConfirmationPage />} />'));
+    });
+
+    it('wraps the page in AuthHeroLayout and reuses the Speedex palette', () => {
+      assert.ok(confirmSource.includes('<AuthHeroLayout>'));
+      assert.ok(confirmSource.includes('TWO-FACTOR VERIFICATION'));
+      assert.ok(confirmSource.includes('Enter the 6-digit verification code sent to'));
+      for (const color of ['#0B1437', '#00776D', '#00A99D', '#F8FAFC', '#EEF2F6', '#CBD5E1']) {
+        assert.ok(confirmCss.includes(color), `LoginConfirmationPage.css should use ${color}`);
+      }
+      assert.ok(confirmSource.includes('alert-banner'), 'Should reuse .alert-banner states');
+    });
+
+    it('renders an accessible 6-box numeric OTP input with paste, auto-advance and backspace support', () => {
+      assert.ok(confirmSource.includes('inputMode="numeric"'));
+      assert.ok(confirmSource.includes("autoComplete={index === 0 ? 'one-time-code' : 'off'}"));
+      assert.ok(confirmSource.includes('onPaste={handlePaste}'));
+      assert.ok(confirmSource.includes("e.key === 'Backspace'"));
+      assert.ok(confirmSource.includes('aria-label={`Digit ${index + 1} of ${MFA_OTP_LENGTH}`}'));
+      assert.ok(flowSource.includes('export const MFA_OTP_LENGTH = 6;'));
+    });
+
+    it('calls /api/Auth/mfa/verify, /resend and /cancel against the STARS candidate that issued the challenge', () => {
+      assert.ok(confirmSource.includes('`${challenge.mfaBaseUrl}/api/Auth/mfa/${path}`'));
+      assert.ok(confirmSource.includes("postMfa('verify', { code })"));
+      assert.ok(confirmSource.includes("postMfa('resend')"));
+      assert.ok(confirmSource.includes('sendMfaCancelBeacon(challenge)'));
+      assert.ok(flowSource.includes('/api/Auth/mfa/cancel'));
+      assert.ok(flowSource.includes('keepalive: true'), 'Cancel must use keepalive so it survives page unload');
+    });
+
+    it('runs companion auth and routing only after a successful verify response', () => {
+      const verifyCall = confirmSource.indexOf("postMfa('verify', { code })");
+      const completeCall = confirmSource.indexOf('await completeStarsLogin(');
+      assert.ok(verifyCall > -1 && completeCall > verifyCall);
+      assert.ok(confirmSource.includes('result.ok && result.body?.isSuccess && data && (data.accessToken || data.token)'));
+    });
+
+    it('handles every STARS MFA error code', () => {
+      for (const code of ['MFA_INVALID_CODE', 'MFA_CODE_EXPIRED', 'MFA_RESEND_COOLDOWN', 'MFA_MAX_RESENDS_REACHED', 'MFA_LOCKED']) {
+        assert.ok(confirmSource.includes(`'${code}'`), `Should handle ${code}`);
+      }
+      for (const code of ['MFA_LOCKED', 'MFA_CHALLENGE_INVALID', 'MFA_CODE_ALREADY_USED', 'MFA_CHALLENGE_CANCELLED']) {
+        assert.ok(flowSource.includes(`'${code}'`), `${code} must end the challenge`);
+      }
+      assert.ok(confirmSource.includes('remainingAttempts'), 'Should show remaining attempts on an invalid code');
+      assert.ok(confirmSource.includes('lockedUntilMs'), 'Should show a lockout countdown on MFA_LOCKED');
+    });
+
+    it('shows a live MM:SS expiry countdown and gates resend by cooldown and remaining resends', () => {
+      assert.ok(confirmSource.includes('function formatCountdown('));
+      assert.ok(confirmSource.includes('Code expires in'));
+      assert.ok(confirmSource.includes('resendSecondsLeft === 0 && resendsRemaining !== 0'));
+      assert.ok(confirmSource.includes('secondsLeft > 0 && rateLimitSecondsLeft === 0'), 'Verify must be disabled once the code expires');
+    });
+
+    it('EC-12: redirects to /login when there is no active in-memory challenge (direct visit or refresh)', () => {
+      assert.ok(confirmSource.includes("if (!challenge) navigate('/login', { replace: true });"));
+      assert.ok(confirmSource.includes('if (!challenge) return null;'), 'Must render nothing without a challenge');
+    });
+
+    it('never persists the password or challenge token in web storage', () => {
+      for (const source of [confirmSource, flowSource]) {
+        assert.doesNotMatch(source, /(sessionStorage|localStorage)\.setItem\([^)]*(password|challengeToken|mfaChallenge)/i);
+      }
+      assert.equal(confirmSource.includes('sessionStorage'), false);
+      assert.equal(confirmSource.includes('localStorage'), false);
+    });
+  });
+
+  describe('Shared mfaAuthFlow runtime behaviour (EC-10 / EC-11 / EC-12)', () => {
+    let flow;
+    const calls = [];
+    const saved = [];
+    const redirects = [];
+    const memory = () => {
+      const map = new Map();
+      return {
+        getItem: (k) => (map.has(k) ? map.get(k) : null),
+        setItem: (k, v) => map.set(k, String(v)),
+        removeItem: (k) => map.delete(k),
+      };
+    };
+
+    test.before(async () => {
+      // Transpile the real mfaAuthFlow.ts with stubbed sibling modules so these tests run production code.
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'portal-mfa-'));
+      fs.writeFileSync(
+        path.join(dir, 'auth.mjs'),
+        [
+          'export const saveAuthSession = (s) => globalThis.__mfaSaved.push(s);',
+          "export const extractContactNumber = () => '';",
+          "export const normalizePhMobile = (v) => v || '';",
+          'export const parseJwtPayload = () => null;',
+          'export const redirectToSubsystem = (sys, s) => globalThis.__mfaRedirects.push(sys);',
+          'export const getPrimarySubsystem = (s) => (s.allowedSystems.length === 1 ? s.allowedSystems[0].toLowerCase() : null);',
+          "export const isSuperAdmin = (id) => id === '0000';",
+        ].join('\n')
+      );
+      fs.writeFileSync(path.join(dir, 'rateLimiter.mjs'), 'export const clearLockoutContext = () => {};');
+      fs.writeFileSync(path.join(dir, 'loadBalancer.mjs'), 'export const getBackendCandidates = (key) => [`https://${key}.test`];');
+      const out = ts.transpileModule(fs.readFileSync(path.resolve(rootDir, 'src/utils/mfaAuthFlow.ts'), 'utf-8'), {
+        compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
+      }).outputText
+        .replace("'./auth'", "'./auth.mjs'")
+        .replace("'./rateLimiter'", "'./rateLimiter.mjs'")
+        .replace("'./loadBalancer'", "'./loadBalancer.mjs'");
+      fs.writeFileSync(path.join(dir, 'mfaAuthFlow.mjs'), out);
+      globalThis.__mfaSaved = saved;
+      globalThis.__mfaRedirects = redirects;
+      globalThis.localStorage = memory();
+      globalThis.sessionStorage = memory();
+      globalThis.fetch = async (url, init = {}) => {
+        calls.push({ url: String(url), init });
+        const target = String(url);
+        const body = target.startsWith('https://dms.test')
+          ? { token: 'dms-jwt', refreshToken: 'dms-rt', role: 'ADMIN' }
+          : target.startsWith('https://foms.test')
+            ? { data: { accessToken: 'foms-jwt', refreshToken: 'foms-rt', user: { role: 'Accountant' } } }
+            : { isSuccess: true };
+        return { ok: true, status: 200, json: async () => body };
+      };
+      flow = await import(pathToFileURL(path.join(dir, 'mfaAuthFlow.mjs')).href);
+    });
+
+    const reset = () => {
+      calls.length = 0;
+      saved.length = 0;
+      redirects.length = 0;
+    };
+
+    const ctx = () => {
+      const navigations = [];
+      return {
+        navigations,
+        value: { navigate: (to) => navigations.push(to), startTransition: (cb) => cb(), rememberMe: false },
+      };
+    };
+
+    const verifiedAuth = (allowedSystems) => ({
+      accessToken: 'stars-jwt',
+      refreshToken: 'stars-rt',
+      role: 'Manager',
+      allowedSystems,
+      isPasswordChanged: true,
+      hasAcceptedTerms: true,
+      fullName: 'Test User',
+    });
+
+    it('EC-10: multi-system user runs DMS + FOMS companion auth after verify and lands on /portal with all tokens', async () => {
+      reset();
+      const c = ctx();
+      await flow.completeStarsLogin(verifiedAuth('STARS,DMS,FOMS'), 'https://stars.test', 'EMP-100', 'Secret#1', new AbortController(), c.value);
+      assert.ok(calls.some((call) => call.url === 'https://dms.test/api/auth/login'), 'DMS companion login must run');
+      assert.ok(calls.some((call) => call.url === 'https://foms.test/api/auth/login'), 'FOMS companion login must run');
+      assert.equal(saved.length, 1);
+      assert.equal(saved[0].systemTokens.stars.token, 'stars-jwt');
+      assert.equal(saved[0].systemTokens.dms.token, 'dms-jwt');
+      assert.equal(saved[0].systemTokens.foms.token, 'foms-jwt');
+      assert.deepEqual(c.navigations, ['/portal']);
+    });
+
+    it('STARS-only user makes zero companion calls and goes straight to the STARS dashboard', async () => {
+      reset();
+      const c = ctx();
+      await flow.completeStarsLogin(verifiedAuth('STARS'), 'https://stars.test', 'EMP-101', 'Secret#1', new AbortController(), c.value);
+      assert.equal(calls.length, 0, 'No DMS/FOMS (or /me) calls for an onboarded STARS-only user');
+      assert.deepEqual(redirects, ['stars']);
+      assert.deepEqual(c.navigations, []);
+    });
+
+    it('routes to /onboarding and /privacy-notice before the portal when required', async () => {
+      reset();
+      const onboarding = ctx();
+      await flow.completeStarsLogin(
+        { ...verifiedAuth('STARS'), isPasswordChanged: false, firstName: 'A', lastName: 'B', contactNumber: '+639171234567' },
+        'https://stars.test', 'EMP-102', 'Secret#1', new AbortController(), onboarding.value
+      );
+      assert.match(onboarding.navigations[0], /^\/onboarding\?employeeId=EMP-102/);
+
+      const privacy = ctx();
+      await flow.completeStarsLogin(
+        { ...verifiedAuth('STARS'), hasAcceptedTerms: false },
+        'https://stars.test', 'EMP-103', 'Secret#1', new AbortController(), privacy.value
+      );
+      assert.deepEqual(privacy.navigations, ['/privacy-notice?employeeId=EMP-103']);
+    });
+
+    it('stores the pending challenge in memory only and wipes the transient password on clear', () => {
+      const challenge = {
+        mfaChallengeId: 'c-1', mfaChallengeToken: 't-1', maskedEmail: 'k***n@speedex.com', expiresAt: '',
+        remainingSeconds: 300, resendCooldownSeconds: 60, mfaBaseUrl: 'https://stars.test', cleanId: 'EMP-1',
+        rememberMe: false, password: 'Secret#1', issuedAtMs: Date.now(),
+      };
+      flow.setPendingMfaChallenge(challenge);
+      assert.equal(flow.getPendingMfaChallenge(), challenge);
+      flow.clearPendingMfaChallenge();
+      assert.equal(flow.getPendingMfaChallenge(), null, 'A cleared (or refreshed) page has no challenge, so /login/confirm redirects');
+      assert.equal(challenge.password, '', 'The transient password is wiped from memory');
+      assert.equal(globalThis.sessionStorage.getItem('speedex_mfa_challenge'), null);
+    });
+
+    it('sends the cancel beacon with { challengeId, challengeToken } and keepalive', () => {
+      reset();
+      flow.sendMfaCancelBeacon({ mfaBaseUrl: 'https://stars.test', mfaChallengeId: 'c-9', mfaChallengeToken: 't-9' });
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].url, 'https://stars.test/api/Auth/mfa/cancel');
+      assert.equal(calls[0].init.keepalive, true);
+      assert.deepEqual(JSON.parse(calls[0].init.body), { challengeId: 'c-9', challengeToken: 't-9' });
     });
   });
 
@@ -478,25 +716,29 @@ describe('Capstone-Frontend-Integration Regression Tests', () => {
       assert.equal(starsRecognizedFailure, false, 'Unknown IDs without code must still fall back to DMS/FOMS');
     });
 
-    it('invokes clearLockoutContext() on successful login paths including Device 2+ requiresApproval', () => {
-      const clearMatches = loginSource.match(/clearLockoutContext\(\)/g) || [];
+    it('invokes clearLockoutContext() on successful login paths including the requiresMfa step', () => {
+      const flowSource = fs.readFileSync(path.join(rootDir, 'src', 'utils', 'mfaAuthFlow.ts'), 'utf8');
       assert.ok(
-        clearMatches.length >= 2,
-        'LoginPage.tsx should call clearLockoutContext() in both finalizeAuthenticatedSession and requiresApproval'
+        (loginSource.match(/clearLockoutContext\(\)/g) || []).length >= 1,
+        'LoginPage.tsx should call clearLockoutContext() when STARS requires MFA'
+      );
+      assert.ok(
+        (flowSource.match(/clearLockoutContext\(\)/g) || []).length >= 1,
+        'finalizeAuthenticatedSession should call clearLockoutContext()'
       );
     });
   });
 
   describe('Phase 4: Central Portal Alignment & Optimization', () => {
-    it('LoginPage.tsx only attaches systemTokens.stars when STARS is in allowedList or user is superadmin', () => {
+    it('completeStarsLogin (mfaAuthFlow.ts) only attaches systemTokens.stars when STARS is in allowedList or user is superadmin', () => {
       const loginSource = fs.readFileSync(
-        path.resolve(__dirname, '../src/pages/LoginPage.tsx'),
+        path.resolve(__dirname, '../src/utils/mfaAuthFlow.ts'),
         'utf-8'
       );
       assert.match(
         loginSource,
         /if\s*\(\s*allowedList\.includes\('STARS'\)\s*\|\|\s*isSuperAdmin\(cleanId\)\s*\)\s*\{\s*systemTokens\.stars\s*=/s,
-        'LoginPage.tsx must guard systemTokens.stars behind allowedList.includes("STARS") || isSuperAdmin(cleanId)'
+        'mfaAuthFlow.ts must guard systemTokens.stars behind allowedList.includes("STARS") || isSuperAdmin(cleanId)'
       );
     });
 
