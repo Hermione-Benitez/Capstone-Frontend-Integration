@@ -249,6 +249,13 @@ export default function LoginPage() {
               return;
             }
 
+            // A pending-MFA response carries no tokens and default profile flags; it must never
+            // fall through to session handling (that would misroute to /onboarding).
+            if (data.requiresMfa === true) {
+              setErrorMessage('Unable to start verification. Please try signing in again.');
+              return;
+            }
+
             await completeStarsLogin(data, candidate, cleanId, password, abortController, postLoginContext());
             return;
           } else if (rawStars?.message) {

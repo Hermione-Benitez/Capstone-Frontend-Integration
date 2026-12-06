@@ -258,6 +258,13 @@ describe('Capstone-Frontend-Integration Regression Tests', () => {
       assert.equal(loginSource.includes('authenticateCompanionDms'), false, 'Companion auth lives only in the shared post-MFA helper');
     });
 
+    it('never lets an incomplete requiresMfa response fall through to onboarding/session handling', () => {
+      const guard = loginSource.indexOf('if (data.requiresMfa === true) {');
+      const completeCall = loginSource.indexOf('await completeStarsLogin(data, candidate');
+      assert.ok(guard > -1 && completeCall > guard, 'A bare requiresMfa guard must run before completeStarsLogin');
+      assert.ok(loginSource.slice(guard, completeCall).includes('return;'), 'The guard must return early');
+    });
+
     it('passes only the challenge id through router history (no password or challenge token in history.state)', () => {
       const match = loginSource.match(/navigate\('\/login\/confirm',\s*\{\s*state:\s*\{([^}]*)\}/);
       assert.ok(match, 'navigate(/login/confirm) must pass router state');
