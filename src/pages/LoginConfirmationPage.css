@@ -1,0 +1,254 @@
+/* ── STARS EMAIL OTP CONFIRMATION (/login/confirm) ──
+   Renders inside <AuthHeroLayout>; reuses .card-title, .submit-btn and
+   .alert-banner from LoginPage.css. Speedex palette: #0B1437 navy,
+   #00776D / #00A99D teal, #F8FAFC / #EEF2F6 surfaces, #CBD5E1 borders. */
+
+.mfa-confirm-view {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  animation: slideDown 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.mfa-confirm-badge {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(0, 169, 157, 0.1);
+  border: 1px solid rgba(0, 119, 109, 0.22);
+  color: #00776D;
+  font-family: 'Montserrat', sans-serif;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  margin-bottom: 16px;
+}
+
+.mfa-confirm-subtitle strong {
+  word-break: break-all;
+}
+
+.mfa-confirm-form,
+.mfa-confirm-terminal,
+.mfa-confirm-completing {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+
+/* 6-box numeric OTP input */
+.mfa-otp-group {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 10px;
+  border: none;
+  padding: 0;
+  margin: 4px 0 14px;
+  min-width: 0;
+}
+
+.mfa-otp-legend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.mfa-otp-box {
+  width: 100%;
+  min-width: 0;
+  height: 56px;
+  border-radius: 10px;
+  border: 1.5px solid #CBD5E1;
+  background: #F8FAFC;
+  color: #0B1437;
+  font-family: 'Montserrat', sans-serif;
+  font-size: 1.5rem;
+  font-weight: 700;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  caret-color: #00A99D;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, background 0.18s ease;
+}
+
+.mfa-otp-box:focus {
+  outline: none;
+  border-color: #00A99D;
+  background: #ffffff;
+  box-shadow: 0 0 0 3px rgba(0, 169, 157, 0.18);
+}
+
+.mfa-otp-box.is-filled {
+  border-color: #00776D;
+  background: #ffffff;
+}
+
+.mfa-otp-box.has-error {
+  border-color: #fca5a5;
+}
+
+.mfa-otp-group:disabled .mfa-otp-box {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* Server-synced expiry countdown */
+.mfa-confirm-timer {
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: #F8FAFC;
+  border: 1px solid #CBD5E1;
+  color: #0F172A;
+  font-family: 'Inter', sans-serif;
+  font-size: 0.82rem;
+  margin-bottom: 16px;
+}
+
+.mfa-confirm-timer svg {
+  color: #00776D;
+}
+
+.mfa-confirm-timer strong {
+  color: #00776D;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.mfa-confirm-timer.is-warning,
+.mfa-confirm-timer.is-warning svg,
+.mfa-confirm-timer.is-warning strong {
+  color: #92400e;
+}
+
+.mfa-confirm-timer.is-warning {
+  background: #fffbeb;
+  border-color: #fde68a;
+}
+
+.mfa-confirm-timer.is-expired,
+.mfa-confirm-timer.is-expired svg {
+  color: #991b1b;
+}
+
+.mfa-confirm-timer.is-expired {
+  background: #fef2f2;
+  border-color: #fecaca;
+}
+
+/* Resend + cancel */
+.mfa-confirm-secondary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 14px 0 10px;
+}
+
+.mfa-confirm-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: none;
+  border: none;
+  padding: 4px 6px;
+  color: #00776D;
+  font-family: 'Inter', sans-serif;
+  font-size: 0.85rem;
+  font-weight: 700;
+  cursor: pointer;
+  border-radius: 6px;
+}
+
+.mfa-confirm-link-btn:hover:not(:disabled) {
+  color: #005F57;
+  text-decoration: underline;
+}
+
+.mfa-confirm-link-btn:focus-visible {
+  outline: 2px solid #00776D;
+  outline-offset: 2px;
+}
+
+.mfa-confirm-link-btn:disabled {
+  color: #94A3B8;
+  cursor: not-allowed;
+}
+
+.mfa-confirm-resend-meta {
+  font-family: 'Inter', sans-serif;
+  font-size: 0.78rem;
+  color: #64748B;
+}
+
+.mfa-confirm-cancel-btn {
+  width: 100%;
+  padding: 10px 18px;
+  border-radius: 8px;
+  background: #F8FAFC;
+  color: #0B1437;
+  border: 1px solid #CBD5E1;
+  font-size: 0.88rem;
+  font-weight: 600;
+  font-family: 'Inter', sans-serif;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  transition: background 0.18s ease, border-color 0.18s ease;
+}
+
+.mfa-confirm-cancel-btn:hover:not(:disabled) {
+  background: #EEF2F6;
+  border-color: #94A3B8;
+}
+
+.mfa-confirm-cancel-btn:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.mfa-confirm-hint {
+  margin: 14px 0 0;
+  font-family: 'Inter', sans-serif;
+  font-size: 0.76rem;
+  line-height: 1.5;
+  color: #64748B;
+  text-align: center;
+}
+
+.mfa-confirm-lockout {
+  margin-top: 4px;
+}
+
+.mfa-confirm-lockout strong {
+  font-variant-numeric: tabular-nums;
+}
+
+.mfa-confirm-completing-spinner {
+  display: flex;
+  justify-content: center;
+  padding: 12px 0 4px;
+  color: #00A99D;
+}
+
+@media (max-width: 480px) {
+  .mfa-otp-group {
+    gap: 6px;
+  }
+
+  .mfa-otp-box {
+    height: 48px;
+    font-size: 1.25rem;
+  }
+}
