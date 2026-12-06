@@ -116,12 +116,9 @@ export default function LoginPage() {
           type: 'warning',
           message: 'Your session has expired. Please sign in again.',
         });
-      } else if (reason === 'session_revoked') {
-        setBannerAlert({
-          type: 'warning',
-          message: 'This session was revoked from another device. Please sign in again.',
-        });
-      } else if (reason === 'session_terminated') {
+      } else if (reason === 'session_revoked' || reason === 'session_terminated') {
+        // Signing in on another device never ends this session; a revoke only comes from an
+        // explicit sign-out, password change, or account change, so keep the wording neutral.
         setBannerAlert({
           type: 'warning',
           message: 'Your session was ended. Please sign in again.',

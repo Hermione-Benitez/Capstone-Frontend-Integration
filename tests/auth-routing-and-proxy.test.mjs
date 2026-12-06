@@ -305,6 +305,7 @@ describe('Capstone-Frontend-Integration Regression Tests', () => {
     it('handles session_revoked and session_terminated SLO reasons with warning banners', () => {
       assert.ok(loginSource.includes("reason === 'session_revoked'"), 'Should handle session_revoked reason');
       assert.ok(loginSource.includes("reason === 'session_terminated'"), 'Should handle session_terminated reason');
+      assert.equal(loginSource.includes('revoked from another device'), false, 'A login on another device never revokes this session');
     });
 
     it('notifies STARS /api/Auth/logout?reason=inactivity on /portal idle timeout via revokeCentralSessions', () => {
