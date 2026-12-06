@@ -364,7 +364,7 @@ describe('Capstone-Frontend-Integration Regression Tests', () => {
 
     it('calls /api/Auth/mfa/verify, /resend and /cancel against the STARS candidate that issued the challenge', () => {
       assert.ok(confirmSource.includes('`${challenge.mfaBaseUrl}/api/Auth/mfa/${path}`'));
-      assert.ok(confirmSource.includes("postMfa('verify', { code })"));
+      assert.ok(confirmSource.includes("postMfa('verify', { code, method: mode })"));
       assert.ok(confirmSource.includes("postMfa('resend')"));
       assert.ok(confirmSource.includes('sendMfaCancelBeacon(challenge)'));
       assert.ok(flowSource.includes('/api/Auth/mfa/cancel'));
@@ -372,7 +372,7 @@ describe('Capstone-Frontend-Integration Regression Tests', () => {
     });
 
     it('runs companion auth and routing only after a successful verify response', () => {
-      const verifyCall = confirmSource.indexOf("postMfa('verify', { code })");
+      const verifyCall = confirmSource.indexOf("postMfa('verify', { code, method: mode })");
       const completeCall = confirmSource.indexOf('await completeStarsLogin(');
       assert.ok(verifyCall > -1 && completeCall > verifyCall);
       assert.ok(confirmSource.includes('result.ok && result.body?.isSuccess && data && (data.accessToken || data.token)'));
@@ -530,7 +530,7 @@ describe('Capstone-Frontend-Integration Regression Tests', () => {
 
     it('stores the pending challenge in memory only and wipes the transient password on clear', () => {
       const challenge = {
-        mfaChallengeId: 'c-1', mfaChallengeToken: 't-1', maskedEmail: 'k***n@speedex.com', expiresAt: '',
+        mfaChallengeId: 'c-1', mfaChallengeToken: 't-1', maskedEmail: 'k***n@speedex.com', availableMfaMethods: ['totp', 'email'], emailCodeSent: false, expiresAt: '',
         remainingSeconds: 300, resendCooldownSeconds: 60, mfaBaseUrl: 'https://stars.test', cleanId: 'EMP-1',
         rememberMe: false, password: 'Secret#1', issuedAtMs: Date.now(),
       };
@@ -540,6 +540,28 @@ describe('Capstone-Frontend-Integration Regression Tests', () => {
       assert.equal(flow.getPendingMfaChallenge(), null, 'A cleared (or refreshed) page has no challenge, so /login/confirm redirects');
       assert.equal(challenge.password, '', 'The transient password is wiped from memory');
       assert.equal(globalThis.sessionStorage.getItem('speedex_mfa_challenge'), null);
+    });
+
+    it('hands availableMfaMethods and emailCodeSent from /login into the pending challenge (defaults to email-only)', () => {
+      const loginSrc = fs.readFileSync(path.resolve(rootDir, 'src/pages/LoginPage.tsx'), 'utf-8');
+      assert.ok(loginSrc.includes('availableMfaMethods:'));
+      assert.ok(loginSrc.includes("? ['totp', 'email']") && loginSrc.includes(": ['email']"));
+      assert.ok(loginSrc.includes('emailCodeSent: data.emailCodeSent !== false'));
+    });
+
+    it('shows a pre-send method chooser, defers /mfa/send-email, and switches methods on the same challenge', () => {
+      const src = fs.readFileSync(path.resolve(rootDir, 'src/pages/LoginConfirmationPage.tsx'), 'utf-8');
+      assert.ok(src.includes('Choose Verification Method'));
+      assert.ok(src.includes("challenge?.emailCodeSent ? 'email' : 'choose'"), 'Chooser shows first while no email was dispatched');
+      assert.ok(src.includes("postMfa('send-email')"));
+      assert.ok(src.includes('Not set up yet'), 'Un-enrolled users see the authenticator option disabled');
+      assert.ok(src.includes('Send a code to my email instead'));
+      assert.ok(src.includes('Use Authenticator App instead'));
+      assert.ok(src.includes('MFA_TOTP_ALREADY_USED'));
+      // send-email must never run on mount: only inside the explicit handler.
+      assert.equal(src.split("postMfa('send-email')").length, 2);
+      // Companion DMS/FOMS auth still runs only after verify succeeds.
+      assert.ok(src.indexOf("postMfa('verify'") < src.indexOf('await completeStarsLogin('));
     });
 
     it('sends the cancel beacon with { challengeId, challengeToken } and keepalive', () => {

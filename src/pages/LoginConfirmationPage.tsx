@@ -11,6 +11,7 @@ import {
   Mail,
   RefreshCw,
   ShieldCheck,
+  Smartphone,
 } from 'lucide-react';
 import AuthHeroLayout from '../components/AuthHeroLayout';
 import { parseRetryAfterSeconds } from '../utils/rateLimiter';
@@ -21,6 +22,7 @@ import {
   completeStarsLogin,
   getPendingMfaChallenge,
   sendMfaCancelBeacon,
+  type MfaMethod,
   type PendingMfaChallenge,
 } from '../utils/mfaAuthFlow';
 import './LoginPage.css';
@@ -38,6 +40,8 @@ interface TerminalState {
   message: string;
   lockedUntilMs?: number;
 }
+
+type Mode = 'choose' | MfaMethod;
 
 const emptyDigits = (): string[] => Array.from({ length: MFA_OTP_LENGTH }, () => '');
 
@@ -69,6 +73,9 @@ export default function LoginConfirmationPage() {
     readActiveChallenge((location.state as { mfaChallengeId?: unknown } | null)?.mfaChallengeId)
   );
 
+  const [emailCodeSent, setEmailCodeSent] = useState<boolean>(() => challenge?.emailCodeSent ?? false);
+  const [mode, setMode] = useState<Mode>(() => (challenge?.emailCodeSent ? 'email' : 'choose'));
+  const [isSendingEmail, setIsSendingEmail] = useState(false);
   const [digits, setDigits] = useState<string[]>(emptyDigits);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [deadlineMs, setDeadlineMs] = useState<number>(() =>
@@ -107,10 +114,10 @@ export default function LoginConfirmationPage() {
   // Focus the first box on entry and whenever the inputs re-enable with an empty code (after a failed verify or a resend).
   const isCodeEmpty = digits.every((d) => !d);
   useEffect(() => {
-    if (challenge && isCodeEmpty && !isVerifying && !isResending && !isCompleting && !terminal) {
+    if (challenge && mode !== 'choose' && isCodeEmpty && !isVerifying && !isResending && !isCompleting && !terminal) {
       inputRefs.current[0]?.focus();
     }
-  }, [challenge, isCodeEmpty, isVerifying, isResending, isCompleting, terminal]);
+  }, [challenge, mode, isCodeEmpty, isVerifying, isResending, isCompleting, terminal]);
 
   // Leaving the page without finishing cancels the challenge (best-effort) and drops the transient password.
   // The unmount clear is deferred so React StrictMode's dev remount does not wipe a live challenge.
@@ -145,11 +152,12 @@ export default function LoginConfirmationPage() {
   const rateLimitSecondsLeft = secondsUntil(rateLimitedUntilMs, nowMs);
   const lockoutSecondsLeft = terminal?.lockedUntilMs ? secondsUntil(terminal.lockedUntilMs, nowMs) : 0;
   const code = digits.join('');
-  const isBusy = isVerifying || isResending || isCompleting;
+  const isBusy = isVerifying || isResending || isCompleting || isSendingEmail;
+  const totpAvailable = challenge.availableMfaMethods.includes('totp');
   const inputsDisabled = isBusy || !!terminal;
   const canVerify =
     code.length === MFA_OTP_LENGTH && secondsLeft > 0 && rateLimitSecondsLeft === 0 && !inputsDisabled;
-  const canResend = !isBusy && !terminal && resendSecondsLeft === 0 && resendsRemaining !== 0;
+  const canResend = !isBusy && !terminal && emailCodeSent && resendSecondsLeft === 0 && resendsRemaining !== 0;
 
   const postMfa = async (path: string, extra: Record<string, unknown> = {}): Promise<MfaApiResult> => {
     const response = await fetch(`${challenge.mfaBaseUrl}/api/Auth/mfa/${path}`, {
@@ -254,7 +262,7 @@ export default function LoginConfirmationPage() {
     setNotice(null);
 
     try {
-      const result = await postMfa('verify', { code });
+      const result = await postMfa('verify', { code, method: mode });
       const data = result.body?.data;
 
       if (result.ok && result.body?.isSuccess && data && (data.accessToken || data.token)) {
@@ -296,6 +304,15 @@ export default function LoginConfirmationPage() {
             : base
         );
         resetDigits();
+      } else if (errorCode === 'MFA_TOTP_ALREADY_USED') {
+        setErrorMessage(
+          result.body?.message || 'That authenticator code was already used. Wait for the next code and try again.'
+        );
+        resetDigits();
+      } else if (errorCode === 'MFA_TOTP_NOT_ENABLED' || errorCode === 'MFA_EMAIL_NOT_SENT') {
+        setErrorMessage(result.body?.message || 'That verification method is not available. Please choose another.');
+        resetDigits();
+        setMode('choose');
       } else if (errorCode === 'MFA_CODE_EXPIRED') {
         setDeadlineMs(Date.now());
         setErrorMessage(result.body?.message || 'This code has expired. Request a new code to continue.');
@@ -367,6 +384,63 @@ export default function LoginConfirmationPage() {
     }
   };
 
+  const selectMode = (next: Mode) => {
+    setMode(next);
+    setErrorMessage(null);
+    setNotice(null);
+    resetDigits();
+  };
+
+  /** Deferred dispatch: the Email OTP is only sent once the user picks email. */
+  const handleChooseEmail = async () => {
+    if (isBusy || terminal) return;
+    if (emailCodeSent) {
+      selectMode('email');
+      return;
+    }
+
+    setIsSendingEmail(true);
+    setErrorMessage(null);
+    setNotice(null);
+
+    try {
+      const result = await postMfa('send-email');
+      const data = result.body?.data;
+
+      if (result.ok && result.body?.isSuccess && data) {
+        const now = Date.now();
+        const remaining =
+          typeof data.remainingSeconds === 'number'
+            ? data.remainingSeconds
+            : data.expiresAt
+              ? secondsUntil(new Date(data.expiresAt).getTime(), now)
+              : challenge.remainingSeconds;
+        setDeadlineMs(now + remaining * 1000);
+        setResendAvailableMs(
+          now + (typeof data.resendCooldownSeconds === 'number' ? data.resendCooldownSeconds : challenge.resendCooldownSeconds) * 1000
+        );
+        if (typeof data.resendsRemaining === 'number') setResendsRemaining(data.resendsRemaining);
+        setEmailCodeSent(true);
+        setMode('email');
+        resetDigits();
+        setNotice(`A verification code was sent to ${challenge.maskedEmail}.`);
+        return;
+      }
+
+      if (handleTerminalCode(result)) return;
+
+      if (result.status === 429) {
+        setRateLimitedUntilMs(Date.now() + parseRetryAfterSeconds(result.response, 60) * 1000);
+      }
+      setErrorMessage(result.body?.message || 'We could not send the verification code. Please try again.');
+    } catch (err) {
+      console.warn('MFA send-email request failed:', err);
+      setErrorMessage('Unable to reach the authentication server. Please check your connection and try again.');
+    } finally {
+      setIsSendingEmail(false);
+    }
+  };
+
   const handleCancel = () => {
     if (!finishedRef.current) {
       finishedRef.current = true;
@@ -398,7 +472,15 @@ export default function LoginConfirmationPage() {
             Verify Your <span className="login-hero-title-accent">Sign-In</span>
           </h1>
           <p className="card-subtitle login-hero-subtitle mfa-confirm-subtitle">
-            Enter the 6-digit verification code sent to <strong>{challenge.maskedEmail}</strong>.
+            {mode === 'choose' ? (
+              <>Choose how you want to verify your sign-in.</>
+            ) : mode === 'totp' ? (
+              <>Open your authenticator app (e.g. Google Authenticator) and enter the 6-digit code.</>
+            ) : (
+              <>
+                Enter the 6-digit verification code sent to <strong>{challenge.maskedEmail}</strong>.
+              </>
+            )}
           </p>
         </div>
 
@@ -429,6 +511,70 @@ export default function LoginConfirmationPage() {
             <div className="mfa-confirm-completing-spinner">
               <Loader2 size={26} className="spinner" />
             </div>
+          </div>
+        ) : mode === 'choose' ? (
+          <div className="mfa-confirm-form">
+            <h2 className="mfa-method-heading">Choose Verification Method</h2>
+
+            {rateLimitSecondsLeft > 0 ? (
+              <div className="alert-banner warning" role="alert">
+                <RefreshCw size={18} className="spinner" />
+                <div>
+                  <strong>Rate Limit Active:</strong> Please wait {rateLimitSecondsLeft} seconds before trying again.
+                </div>
+              </div>
+            ) : errorMessage ? (
+              <div className="alert-banner danger" role="alert">
+                <AlertTriangle size={18} />
+                <div>{errorMessage}</div>
+              </div>
+            ) : null}
+
+            <div className="mfa-method-list">
+              <button
+                type="button"
+                className="mfa-method-card"
+                onClick={() => selectMode('totp')}
+                disabled={!totpAvailable || isBusy}
+              >
+                <span className="mfa-method-icon">
+                  <Smartphone size={22} />
+                </span>
+                <span className="mfa-method-text">
+                  <span className="mfa-method-title">
+                    Authenticator App
+                    {totpAvailable && <span className="mfa-method-pill">Instant</span>}
+                  </span>
+                  <span className="mfa-method-desc">
+                    {totpAvailable
+                      ? 'Enter the 6-digit code from Google Authenticator or your authenticator app.'
+                      : 'Not set up yet — enable in Profile → Security after signing in.'}
+                  </span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                className="mfa-method-card"
+                onClick={handleChooseEmail}
+                disabled={isBusy || rateLimitSecondsLeft > 0}
+              >
+                <span className="mfa-method-icon">
+                  {isSendingEmail ? <Loader2 size={22} className="spinner" /> : <Mail size={22} />}
+                </span>
+                <span className="mfa-method-text">
+                  <span className="mfa-method-title">Email Verification Code</span>
+                  <span className="mfa-method-desc">
+                    {isSendingEmail ? 'Sending...' : <>Send a 6-digit code to <strong>{challenge.maskedEmail}</strong></>}
+                  </span>
+                </span>
+              </button>
+            </div>
+
+            <button type="button" className="mfa-confirm-cancel-btn" onClick={handleCancel} disabled={isBusy}>
+              <ArrowLeft size={16} />
+              <span>Cancel &amp; Back to Login</span>
+            </button>
           </div>
         ) : (
           <form className="mfa-confirm-form" onSubmit={handleVerify} noValidate>
@@ -482,9 +628,11 @@ export default function LoginConfirmationPage() {
               <Clock size={15} />
               {secondsLeft > 0 ? (
                 <>
-                  <span>Code expires in</span>
+                  <span>{mode === 'totp' ? 'Sign-in expires in' : 'Code expires in'}</span>
                   <strong>{formatCountdown(secondsLeft)}</strong>
                 </>
+              ) : mode === 'totp' ? (
+                <span>This sign-in expired. Please sign in again.</span>
               ) : (
                 <span>Code expired. Request a new code below.</span>
               )}
@@ -504,16 +652,32 @@ export default function LoginConfirmationPage() {
               )}
             </button>
 
+            {mode === 'email' && (
+              <div className="mfa-confirm-secondary">
+                <button type="button" className="mfa-confirm-link-btn" onClick={handleResend} disabled={!canResend}>
+                  {isResending ? <Loader2 size={15} className="spinner" /> : <RefreshCw size={15} />}
+                  <span>{resendLabel}</span>
+                </button>
+                {typeof resendsRemaining === 'number' && resendsRemaining > 0 && (
+                  <span className="mfa-confirm-resend-meta">
+                    {resendsRemaining} resend{resendsRemaining === 1 ? '' : 's'} left
+                  </span>
+                )}
+              </div>
+            )}
+
             <div className="mfa-confirm-secondary">
-              <button type="button" className="mfa-confirm-link-btn" onClick={handleResend} disabled={!canResend}>
-                {isResending ? <Loader2 size={15} className="spinner" /> : <RefreshCw size={15} />}
-                <span>{resendLabel}</span>
-              </button>
-              {typeof resendsRemaining === 'number' && resendsRemaining > 0 && (
-                <span className="mfa-confirm-resend-meta">
-                  {resendsRemaining} resend{resendsRemaining === 1 ? '' : 's'} left
-                </span>
-              )}
+              {mode === 'totp' ? (
+                <button type="button" className="mfa-confirm-link-btn" onClick={handleChooseEmail} disabled={isBusy}>
+                  {isSendingEmail ? <Loader2 size={15} className="spinner" /> : <Mail size={15} />}
+                  <span>Send a code to my email instead</span>
+                </button>
+              ) : totpAvailable ? (
+                <button type="button" className="mfa-confirm-link-btn" onClick={() => selectMode('totp')} disabled={isBusy}>
+                  <Smartphone size={15} />
+                  <span>Use Authenticator App instead</span>
+                </button>
+              ) : null}
             </div>
 
             <button type="button" className="mfa-confirm-cancel-btn" onClick={handleCancel} disabled={isBusy}>
@@ -522,8 +686,8 @@ export default function LoginConfirmationPage() {
             </button>
 
             <p className="mfa-confirm-hint">
-              Didn&apos;t get the email? Check your spam folder. If you did not try to sign in, change your password
-              immediately.
+              {mode === 'email' ? <>Didn&apos;t get the email? Check your spam folder. </> : null}
+              If you did not try to sign in, change your password immediately.
             </p>
           </form>
         )}
