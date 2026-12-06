@@ -10,6 +10,7 @@ import PublicWebsite from "./pages/PublicWebsite";
 const PortalPage = lazy(() => import("./pages/PortalPage"));
 const SharedDashboard = lazy(() => import("./pages/SharedDashboard"));
 const LoginPage = lazy(() => import("./pages/LoginPage"));
+const LoginConfirmationPage = lazy(() => import("./pages/LoginConfirmationPage"));
 const OnboardingPage = lazy(() => import("./pages/OnboardingPage"));
 const PrivacyNoticePage = lazy(() => import("./pages/PrivacyNoticePage"));
 const EmailVerificationPage = lazy(() => import("./pages/EmailVerificationPage"));
@@ -32,6 +33,7 @@ function AppRoutes() {
 
         {/* Unified Central Authentication & Onboarding Gateway */}
         <Route path="/login" element={<LoginPage />} />
+        <Route path="/login/confirm" element={<LoginConfirmationPage />} />
         <Route path="/locked-account" element={<LockedAccountPage />} />
         <Route path="/account-locked" element={<LockedAccountPage />} />
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
