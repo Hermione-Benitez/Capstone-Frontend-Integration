@@ -46,10 +46,16 @@ export interface PostLoginContext {
   rememberMe: boolean;
 }
 
+export type MfaMethod = 'totp' | 'email';
+
 export interface PendingMfaChallenge {
   mfaChallengeId: string;
   mfaChallengeToken: string;
   maskedEmail: string;
+  /** Methods STARS allows for this challenge (only returned after the password check). */
+  availableMfaMethods: MfaMethod[];
+  /** False until POST /api/Auth/mfa/send-email dispatches the Email OTP. */
+  emailCodeSent: boolean;
   expiresAt: string;
   remainingSeconds: number;
   resendCooldownSeconds: number;

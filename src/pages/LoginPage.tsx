@@ -229,6 +229,12 @@ export default function LoginPage() {
                 mfaChallengeId: String(data.mfaChallengeId),
                 mfaChallengeToken: String(data.mfaChallengeToken),
                 maskedEmail: data.maskedEmail || 'your registered email',
+                availableMfaMethods:
+                  Array.isArray(data.availableMfaMethods) && data.availableMfaMethods.includes('totp')
+                    ? ['totp', 'email']
+                    : ['email'],
+                // Older STARS builds email the code at login and omit this flag.
+                emailCodeSent: data.emailCodeSent !== false,
                 expiresAt: data.mfaExpiresAt || '',
                 remainingSeconds,
                 resendCooldownSeconds:
