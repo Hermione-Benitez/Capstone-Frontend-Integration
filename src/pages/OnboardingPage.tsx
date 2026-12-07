@@ -384,7 +384,7 @@ export default function OnboardingPage() {
 
     const allRulesMet = passwordRules.every((rule) => rule.test(newPassword));
     if (!allRulesMet) {
-      setError('New password does not satisfy all OWASP complexity requirements below (minimum 15 characters).');
+      setError('New password does not satisfy all complexity requirements below (minimum 15 characters).');
       return;
     }
 

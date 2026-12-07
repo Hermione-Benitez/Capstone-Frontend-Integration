@@ -45,7 +45,7 @@ const getStrength = (pw: string) => {
   const met = Object.values(c).filter(Boolean).length;
   if (met <= 2) return { level: 1, label: 'Weak', color: '#ef4444' };
   if (met <= 4) return { level: 2, label: 'Moderate', color: '#f59e0b' };
-  return { level: 3, label: 'Strong (OWASP Compliant)', color: '#10b981' };
+  return { level: 3, label: 'Strong', color: '#10b981' };
 };
 
 export default function ResetPasswordPage() {
@@ -96,7 +96,7 @@ export default function ResetPasswordPage() {
       return;
     }
     if (!isPasswordValid(newPassword)) {
-      setErrorMessage('Password must meet all OWASP requirements below (min 15 characters).');
+      setErrorMessage('Password must meet all requirements below (min 15 characters).');
       return;
     }
     if (!passwordsMatch) {

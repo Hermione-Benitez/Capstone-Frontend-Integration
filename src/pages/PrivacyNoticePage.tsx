@@ -172,7 +172,7 @@ export default function PrivacyNoticePage() {
                   <div className="timeline-info">
                     <span className="timeline-step-tag">Step 2</span>
                     <strong className="timeline-step-title">Security Password</strong>
-                    <span className="timeline-step-desc">OWASP-compliant high entropy password established</span>
+                    <span className="timeline-step-desc">Strong account password established</span>
                   </div>
                 </div>
 
