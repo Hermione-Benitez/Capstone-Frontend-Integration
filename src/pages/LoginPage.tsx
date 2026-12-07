@@ -246,6 +246,7 @@ export default function LoginPage() {
         try {
           const starsRes = await fetch(`${candidate}/api/Auth/login`, {
             method: 'POST',
+            credentials: 'include',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               identifier: cleanId,
@@ -680,7 +681,7 @@ export default function LoginPage() {
                 }}
                 disabled={isSubmitting || lockoutSeconds > 0}
               />
-              <span>Remember me</span>
+              <span>Remember Employee ID</span>
             </label>
             <button
               type="button"
