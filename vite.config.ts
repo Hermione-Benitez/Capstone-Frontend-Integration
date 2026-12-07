@@ -16,6 +16,8 @@ export default defineConfig({
         target: 'https://stars-h8bgfbhghzbdc9fd.southeastasia-01.azurewebsites.net',
         changeOrigin: true,
         secure: false,
+        // Keep `__Host-` / Secure trusted-device cookies host-less so they persist on http://localhost.
+        cookieDomainRewrite: '',
         rewrite: (path) => path.replace(/^\/api\/stars/, ''),
       },
       '/api/foms': {

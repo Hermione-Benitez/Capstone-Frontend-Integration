@@ -44,6 +44,8 @@ import {
   completeStarsLogin,
   finalizeAuthenticatedSession,
   setPendingMfaChallenge,
+  fetchWithSameOriginRetry,
+  isSameOriginProxy,
   type PostLoginContext,
 } from '../utils/mfaAuthFlow';
 import LegalDocumentModal, { type LegalDocType } from '../components/LegalDocumentModal';
@@ -244,19 +246,26 @@ export default function LoginPage() {
       const starsCandidates = getBackendCandidates('stars');
       for (const candidate of starsCandidates) {
         try {
-          const starsRes = await fetch(`${candidate}/api/Auth/login`, {
-            method: 'POST',
-            credentials: 'include',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              identifier: cleanId,
-              employeeNumber: cleanId,
-              employeeId: cleanId,
-              username: cleanId,
-              password,
-            }),
-            signal: abortController.signal,
-          });
+          // Same-origin /api/stars is retried once on a transient 502/503/504 or network error before
+          // falling over to the cross-origin URL, which would drop the first-party device cookie.
+          const starsRes = await fetchWithSameOriginRetry(
+            candidate,
+            () =>
+              fetch(`${candidate}/api/Auth/login`, {
+                method: 'POST',
+                credentials: 'include',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  identifier: cleanId,
+                  employeeNumber: cleanId,
+                  employeeId: cleanId,
+                  username: cleanId,
+                  password,
+                }),
+                signal: abortController.signal,
+              }),
+            abortController.signal
+          );
 
           const rawStars = await starsRes.json().catch(() => null);
 
@@ -307,6 +316,7 @@ export default function LoginPage() {
                     ? Math.max(0, data.resendCooldownSeconds)
                     : MFA_DEFAULT_RESEND_COOLDOWN_SECONDS,
                 mfaBaseUrl: candidate,
+                sameOriginProxy: isSameOriginProxy(candidate),
                 cleanId,
                 rememberMe,
                 password,
