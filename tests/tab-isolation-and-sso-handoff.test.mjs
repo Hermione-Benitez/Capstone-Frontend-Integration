@@ -167,12 +167,13 @@ describe('Phase 3.1 - dual-token handoff (ssoToken)', () => {
     assert.equal(params(url).get('ssoToken'), null);
   });
 
-  it('never adds ssoToken for STARS', () => {
+  it('never adds ssoToken for STARS and routes directly to /dashboard', () => {
     const url = auth.getSubsystemRedirectUrl('stars', {
       ...manager,
       authToken: 'a',
       systemTokens: { stars: { token: 'b' } },
     });
+    assert.equal(new URL(url).pathname, '/dashboard');
     assert.equal(params(url).get('ssoToken'), null);
   });
 });

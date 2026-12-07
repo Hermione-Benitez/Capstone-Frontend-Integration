@@ -657,7 +657,7 @@ export function getSubsystemRedirectUrl(
   if (normalizedKey === 'dms') {
     const isDriver = role.toUpperCase().includes('DRIVER') || role.toUpperCase().includes('COURIER') || role.toUpperCase().includes('RIDER');
     targetPath = isDriver ? '/driver/dashboard' : '/dashboard';
-  } else if (normalizedKey === 'foms') {
+  } else if (normalizedKey === 'foms' || normalizedKey === 'stars') {
     targetPath = '/dashboard';
   }
 
