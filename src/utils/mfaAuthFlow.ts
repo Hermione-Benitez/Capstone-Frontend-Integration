@@ -60,12 +60,61 @@ export interface PendingMfaChallenge {
   remainingSeconds: number;
   resendCooldownSeconds: number;
   mfaBaseUrl: string;
+  /**
+   * True when the challenge was issued through the same-origin proxy (`/api/stars`), so the
+   * first-party `__Host-stars_mfa_device` cookie can be stored and sent. Defaults to
+   * `mfaBaseUrl.startsWith('/')` when omitted.
+   */
+  sameOriginProxy?: boolean;
   cleanId: string;
   rememberMe: boolean;
   /** Transient password for post-MFA companion DMS/FOMS auth. Memory only. */
   password: string;
   /** Date.now() when the challenge was issued, to derive live countdowns. */
   issuedAtMs: number;
+}
+
+/** Same-origin STARS proxy prefix; the only route where the first-party trusted-device cookie persists. */
+export const STARS_SAME_ORIGIN_PROXY = '/api/stars';
+export const SAME_ORIGIN_RETRY_DELAY_MS = 400;
+const TRANSIENT_GATEWAY_STATUSES = new Set([502, 503, 504]);
+
+export function isSameOriginProxy(baseUrl: string): boolean {
+  return baseUrl.startsWith('/');
+}
+
+export function isSameOriginChallenge(challenge: Pick<PendingMfaChallenge, 'mfaBaseUrl' | 'sameOriginProxy'>): boolean {
+  return challenge.sameOriginProxy ?? isSameOriginProxy(challenge.mfaBaseUrl);
+}
+
+/**
+ * Runs `attempt` against a base URL. For the same-origin proxy only, a transient gateway status
+ * (502/503/504) or a network error is retried once after a short backoff, so an Azure cold start
+ * does not push the request cross-origin (where the first-party trusted-device cookie is not sent).
+ * Aborts are never retried. Cross-origin bases are attempted exactly once.
+ */
+export async function fetchWithSameOriginRetry(
+  baseUrl: string,
+  attempt: () => Promise<Response>,
+  signal?: AbortSignal,
+  delayMs: number = SAME_ORIGIN_RETRY_DELAY_MS
+): Promise<Response> {
+  if (!isSameOriginProxy(baseUrl)) return attempt();
+
+  let first: Response;
+  try {
+    first = await attempt();
+  } catch (err) {
+    if ((err as Error)?.name === 'AbortError' || signal?.aborted) throw err;
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    return attempt();
+  }
+  if (!TRANSIENT_GATEWAY_STATUSES.has(first.status)) return first;
+
+  await new Promise((resolve) => setTimeout(resolve, delayMs));
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+  return attempt();
 }
 
 let pendingMfaChallenge: PendingMfaChallenge | null = null;
