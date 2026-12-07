@@ -88,6 +88,8 @@ export default function LoginConfirmationPage() {
   const [rateLimitedUntilMs, setRateLimitedUntilMs] = useState(0);
 
   const [isVerifying, setIsVerifying] = useState(false);
+  // Opt-in only: never trust the device unless the user explicitly ticks the box.
+  const [rememberDevice, setRememberDevice] = useState(false);
   const [isResending, setIsResending] = useState(false);
   const [isCompleting, setIsCompleting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -162,6 +164,7 @@ export default function LoginConfirmationPage() {
   const postMfa = async (path: string, extra: Record<string, unknown> = {}): Promise<MfaApiResult> => {
     const response = await fetch(`${challenge.mfaBaseUrl}/api/Auth/mfa/${path}`, {
       method: 'POST',
+      credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         challengeId: challenge.mfaChallengeId,
@@ -262,7 +265,7 @@ export default function LoginConfirmationPage() {
     setNotice(null);
 
     try {
-      const result = await postMfa('verify', { code, method: mode });
+      const result = await postMfa('verify', { code, method: mode, rememberDevice });
       const data = result.body?.data;
 
       if (result.ok && result.body?.isSuccess && data && (data.accessToken || data.token)) {
@@ -636,6 +639,23 @@ export default function LoginConfirmationPage() {
               ) : (
                 <span>Code expired. Request a new code below.</span>
               )}
+            </div>
+
+            <div className="mfa-trust-device">
+              <label className="mfa-trust-device-label">
+                <input
+                  type="checkbox"
+                  className="mfa-trust-device-checkbox"
+                  checked={rememberDevice}
+                  onChange={(e) => setRememberDevice(e.target.checked)}
+                  disabled={isBusy}
+                  aria-describedby="mfa-trust-device-help"
+                />
+                <span>Trust this device for 30 days</span>
+              </label>
+              <p id="mfa-trust-device-help" className="mfa-trust-device-help">
+                Skip verification codes on this browser for 30 days. Do not enable on shared computers.
+              </p>
             </div>
 
             <button type="submit" className="submit-btn login-hero-submit" disabled={!canVerify}>
