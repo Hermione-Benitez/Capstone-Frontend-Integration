@@ -19,6 +19,9 @@ import {
   MFA_OTP_LENGTH,
   MFA_TERMINAL_CODES,
   clearPendingMfaChallenge,
+  fetchWithSameOriginRetry,
+  isSameOriginChallenge,
+  STARS_SAME_ORIGIN_PROXY,
   completeStarsLogin,
   getPendingMfaChallenge,
   sendMfaCancelBeacon,
@@ -161,19 +164,42 @@ export default function LoginConfirmationPage() {
     code.length === MFA_OTP_LENGTH && secondsLeft > 0 && rateLimitSecondsLeft === 0 && !inputsDisabled;
   const canResend = !isBusy && !terminal && emailCodeSent && resendSecondsLeft === 0 && resendsRemaining !== 0;
 
+  const sameOriginChallenge = isSameOriginChallenge(challenge);
+
   const postMfa = async (path: string, extra: Record<string, unknown> = {}): Promise<MfaApiResult> => {
-    const response = await fetch(`${challenge.mfaBaseUrl}/api/Auth/mfa/${path}`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        challengeId: challenge.mfaChallengeId,
-        challengeToken: challenge.mfaChallengeToken,
-        ...extra,
-      }),
-    });
-    const body = await response.json().catch(() => null);
-    return { ok: response.ok, status: response.status, body, response };
+    // Trusting a device needs the first-party cookie, so a cross-origin fallback challenge is verified
+    // through the same-origin proxy first and only uses its own base if the proxy is unreachable.
+    const bases =
+      path === 'verify' && extra.rememberDevice === true && !sameOriginChallenge
+        ? [STARS_SAME_ORIGIN_PROXY, challenge.mfaBaseUrl]
+        : [challenge.mfaBaseUrl];
+
+    let response: Response | null = null;
+    for (let i = 0; i < bases.length; i++) {
+      const base = bases[i];
+      try {
+        response = await fetchWithSameOriginRetry(base, () =>
+          fetch(`${base}/api/Auth/mfa/${path}`, {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              challengeId: challenge.mfaChallengeId,
+              challengeToken: challenge.mfaChallengeToken,
+              ...extra,
+            }),
+          })
+        );
+      } catch (err) {
+        if (i === bases.length - 1) throw err;
+        continue;
+      }
+      if (i < bases.length - 1 && [502, 503, 504].includes(response.status)) continue;
+      break;
+    }
+    const finalResponse = response as Response;
+    const body = await finalResponse.json().catch(() => null);
+    return { ok: finalResponse.ok, status: finalResponse.status, body, response: finalResponse };
   };
 
   const focusInput = (index: number) => {
@@ -656,6 +682,12 @@ export default function LoginConfirmationPage() {
               <p id="mfa-trust-device-help" className="mfa-trust-device-help">
                 Skip verification codes on this browser for 30 days. Do not enable on shared computers.
               </p>
+              {!sameOriginChallenge && (
+                <p id="mfa-trust-device-fallback-note" className="mfa-trust-device-help" role="note">
+                  You are connected through a backup route. Device trust for 30 days needs the primary Speedex Portal
+                  connection and may not be saved. If you are asked for a code again, sign in again later.
+                </p>
+              )}
             </div>
 
             <button type="submit" className="submit-btn login-hero-submit" disabled={!canVerify}>

@@ -42,6 +42,105 @@ describe('Capstone-Frontend-Integration Regression Tests', () => {
       assert.ok(loginSrc.includes('<span>Remember Employee ID</span>'));
       assert.ok(!loginSrc.includes('<span>Remember me</span>'));
     });
+
+    describe('same-origin retry and cross-origin cookie guard (EC-E10, EC-E11)', () => {
+      const flowSrc = fs.readFileSync(path.resolve(rootDir, 'src/utils/mfaAuthFlow.ts'), 'utf-8');
+      const viteSrc = fs.readFileSync(path.resolve(rootDir, 'vite.config.ts'), 'utf-8');
+
+      const loadRetryHelpers = async () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mfa-retry-'));
+        const out = ts.transpileModule(flowSrc, {
+          compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
+        }).outputText
+          .replace(/import \{[\s\S]*?\} from '\.\/auth';/, '')
+          .replace(/import \{[\s\S]*?\} from '\.\/rateLimiter';/, '')
+          .replace(/import \{[\s\S]*?\} from '\.\/loadBalancer';/, '');
+        fs.writeFileSync(path.join(dir, 'flow.mjs'), out);
+        return import(pathToFileURL(path.join(dir, 'flow.mjs')).href);
+      };
+
+      const res = (status) => ({ status, ok: status >= 200 && status < 300 });
+
+      it('retries the same-origin proxy once on 502/503/504 and returns the retry result', async () => {
+        const { fetchWithSameOriginRetry } = await loadRetryHelpers();
+        for (const status of [502, 503, 504]) {
+          let calls = 0;
+          const result = await fetchWithSameOriginRetry('/api/stars', async () => (++calls === 1 ? res(status) : res(200)), undefined, 1);
+          assert.equal(calls, 2, `status ${status} retried exactly once`);
+          assert.equal(result.status, 200);
+        }
+      });
+
+      it('retries once on a network error, never more than once, and never on 4xx or success', async () => {
+        const { fetchWithSameOriginRetry } = await loadRetryHelpers();
+        let calls = 0;
+        const recovered = await fetchWithSameOriginRetry('/api/stars', async () => {
+          if (++calls === 1) throw new TypeError('Failed to fetch');
+          return res(200);
+        }, undefined, 1);
+        assert.equal(calls, 2);
+        assert.equal(recovered.status, 200);
+
+        calls = 0;
+        const persistent = await fetchWithSameOriginRetry('/api/stars', async () => { calls++; return res(503); }, undefined, 1);
+        assert.equal(calls, 2, 'a second transient failure is returned, not retried again');
+        assert.equal(persistent.status, 503);
+
+        for (const status of [200, 401, 429, 500]) {
+          calls = 0;
+          await fetchWithSameOriginRetry('/api/stars', async () => { calls++; return res(status); }, undefined, 1);
+          assert.equal(calls, 1, `status ${status} is not retried`);
+        }
+      });
+
+      it('never retries an abort and never retries the cross-origin URL', async () => {
+        const { fetchWithSameOriginRetry } = await loadRetryHelpers();
+        let calls = 0;
+        const abortError = Object.assign(new Error('aborted'), { name: 'AbortError' });
+        await assert.rejects(
+          fetchWithSameOriginRetry('/api/stars', async () => { calls++; throw abortError; }, undefined, 1),
+          /aborted/
+        );
+        assert.equal(calls, 1);
+
+        calls = 0;
+        const cross = await fetchWithSameOriginRetry('https://stars.test', async () => { calls++; return res(502); }, undefined, 1);
+        assert.equal(calls, 1);
+        assert.equal(cross.status, 502);
+      });
+
+      it('derives same-origin from sameOriginProxy or the mfaBaseUrl prefix', async () => {
+        const { isSameOriginChallenge, isSameOriginProxy } = await loadRetryHelpers();
+        assert.equal(isSameOriginProxy('/api/stars'), true);
+        assert.equal(isSameOriginProxy('https://stars.test'), false);
+        assert.equal(isSameOriginChallenge({ mfaBaseUrl: '/api/stars' }), true);
+        assert.equal(isSameOriginChallenge({ mfaBaseUrl: 'https://stars.test' }), false);
+        assert.equal(isSameOriginChallenge({ mfaBaseUrl: 'https://stars.test', sameOriginProxy: true }), true);
+      });
+
+      it('LoginPage wraps only the STARS login in the retry helper and records sameOriginProxy', () => {
+        const loginIdx = loginSrc.indexOf('fetchWithSameOriginRetry(');
+        assert.ok(loginIdx > 0, 'STARS login uses the retry helper');
+        assert.match(loginSrc.slice(loginIdx, loginIdx + 600), /\/api\/Auth\/login`/);
+        assert.equal(loginSrc.split('fetchWithSameOriginRetry(').length - 1, 1, 'DMS/FOMS fallback stays untouched');
+        assert.ok(loginSrc.includes('sameOriginProxy: isSameOriginProxy(candidate)'));
+        assert.ok(flowSrc.includes('sameOriginProxy?: boolean'));
+      });
+
+      it('LoginConfirmationPage prefers the proxy when trusting a device and warns on cross-origin fallback', () => {
+        assert.ok(confirmSrc.includes('const [rememberDevice, setRememberDevice] = useState(false)'), 'opt-in default preserved');
+        assert.ok(confirmSrc.includes("path === 'verify' && extra.rememberDevice === true && !sameOriginChallenge"));
+        assert.ok(confirmSrc.includes('[STARS_SAME_ORIGIN_PROXY, challenge.mfaBaseUrl]'));
+        assert.ok(confirmSrc.includes('{!sameOriginChallenge && ('));
+        assert.ok(confirmSrc.includes('Device trust for 30 days needs the primary Speedex Portal'));
+      });
+
+      it('dev proxy rewrites cookie domain for /api/stars only', () => {
+        const starsBlock = viteSrc.slice(viteSrc.indexOf("'/api/stars'"), viteSrc.indexOf("'/api/foms'"));
+        assert.match(starsBlock, /cookieDomainRewrite: ''/);
+        assert.equal(viteSrc.split('cookieDomainRewrite').length - 1, 1);
+      });
+    });
   });
 
   describe('Vercel Proxy Rewrites Configuration', () => {
@@ -396,7 +495,8 @@ describe('Capstone-Frontend-Integration Regression Tests', () => {
     });
 
     it('calls /api/Auth/mfa/verify, /resend and /cancel against the STARS candidate that issued the challenge', () => {
-      assert.ok(confirmSource.includes('`${challenge.mfaBaseUrl}/api/Auth/mfa/${path}`'));
+      assert.ok(confirmSource.includes('`${base}/api/Auth/mfa/${path}`'));
+      assert.ok(confirmSource.includes(': [challenge.mfaBaseUrl];'), 'default base is the issuing candidate');
       assert.ok(confirmSource.includes("postMfa('verify', { code, method: mode, rememberDevice })"));
       assert.ok(confirmSource.includes("postMfa('resend')"));
       assert.ok(confirmSource.includes('sendMfaCancelBeacon(challenge)'));
