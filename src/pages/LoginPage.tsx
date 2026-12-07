@@ -10,6 +10,7 @@ import {
   EyeOff,
   Loader2,
   RefreshCw,
+  Clock,
 } from 'lucide-react';
 import {
   clearAuthSession,
@@ -26,7 +27,14 @@ import {
   isTerminalAccountState,
   isStarsAttemptWarning,
   isStarsRecognizedErrorCode,
+  parseTemporaryLockout,
+  saveTemporaryLockout,
+  readTemporaryLockout,
+  clearTemporaryLockout,
+  formatCountdown,
+  type TemporaryLockout,
 } from '../utils/rateLimiter';
+import { useLockoutCountdown } from '../hooks/useLockoutCountdown';
 import { prewarmBackend, getBackendCandidates } from '../utils/loadBalancer';
 import {
   REMEMBER_ME_KEY,
@@ -73,8 +81,14 @@ export default function LoginPage() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [bannerAlert, setBannerAlert] = useState<{ type: 'warning' | 'success' | 'danger'; message: string } | null>(null);
 
-  // Rate limit lockout state
+  // Generic rate limit state (HTTP 429 without AUTH_LOCKED_OUT)
   const [lockoutSeconds, setLockoutSeconds] = useState(0);
+
+  // Temporary STARS login lockout (HTTP 429 + AUTH_LOCKED_OUT), scoped to the typed Employee ID and
+  // persisted in sessionStorage so a refresh keeps the countdown. The deadline is local: no polling.
+  const [temporaryLockout, setTemporaryLockout] = useState<TemporaryLockout | null>(null);
+  const temporarySecondsLeft = useLockoutCountdown(temporaryLockout?.deadlineMs);
+  const isTemporarilyLocked = temporaryLockout !== null && temporarySecondsLeft > 0;
 
   // Legal modal state (Terms of Use / Privacy Statement)
   const [legalModalType, setLegalModalType] = useState<LegalDocType | null>(null);
@@ -148,10 +162,53 @@ export default function LoginPage() {
     return () => clearInterval(interval);
   }, [lockoutSeconds]);
 
+  // Restore (or drop) the temporary lockout whenever the typed Employee ID changes, so another
+  // Employee ID is never blocked by this one's countdown.
+  useEffect(() => {
+    setTemporaryLockout(readTemporaryLockout(employeeId));
+  }, [employeeId]);
+
+  // Re-enable the form once the countdown reaches 00:00.
+  useEffect(() => {
+    if (!temporaryLockout || temporarySecondsLeft > 0) return;
+    clearTemporaryLockout(employeeId);
+    setTemporaryLockout(null);
+    setErrorMessage(null);
+    setBannerAlert({ type: 'success', message: 'Your temporary lockout has ended. You can sign in again.' });
+  }, [temporaryLockout, temporarySecondsLeft, employeeId]);
+
+  const applyTemporaryLockout = (cleanId: string, lockout: TemporaryLockout, reason?: string) => {
+    saveTemporaryLockout(cleanId, lockout);
+    saveLockoutContext({
+      employeeId: cleanId,
+      reason,
+      lockoutEndUtc: new Date(lockout.deadlineMs).toISOString(),
+      lockoutTier: lockout.tier ?? undefined,
+    });
+    setPassword('');
+    setErrorMessage(null);
+    setTemporaryLockout(lockout);
+  };
+
+  // Clears only the local countdown (after a password reset or a Manager unlock); STARS still
+  // enforces the lockout server-side if it is active.
+  const handleRetryAfterUnlock = () => {
+    clearTemporaryLockout(employeeId);
+    clearLockoutContext();
+    setTemporaryLockout(null);
+    setErrorMessage(null);
+  };
+
+  const goToForgotPassword = () => {
+    const idQuery = employeeId.trim() ? `?id=${encodeURIComponent(employeeId.trim())}` : '';
+    navigate(`/forgot-password${idQuery}`);
+  };
+
   const postLoginContext = (): PostLoginContext => ({ navigate, startTransition, rememberMe });
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isTemporarilyLocked) return;
     setErrorMessage(null);
     setBannerAlert(null);
 
@@ -203,6 +260,13 @@ export default function LoginPage() {
           const rawStars = await starsRes.json().catch(() => null);
 
           if (starsRes.status === 429) {
+            // Temporary STARS login lockout: inline countdown, never DMS/FOMS fallback, never /locked-account.
+            const temporary = parseTemporaryLockout(rawStars, parseRetryAfterSeconds(starsRes, 0) || null);
+            if (temporary) {
+              applyTemporaryLockout(cleanId, temporary, rawStars?.message);
+              return;
+            }
+
             const retryAfter = parseRetryAfterSeconds(starsRes, 60);
             setLockoutSeconds(retryAfter);
             setErrorMessage(
@@ -262,6 +326,12 @@ export default function LoginPage() {
             await completeStarsLogin(data, candidate, cleanId, password, abortController, postLoginContext());
             return;
           } else if (rawStars?.message) {
+            // A temporary lockout body that reached a non-429 status (e.g. via a proxy) stays inline too.
+            const temporary = parseTemporaryLockout(rawStars, null);
+            if (temporary) {
+              applyTemporaryLockout(cleanId, temporary, rawStars.message);
+              return;
+            }
             failureReason = rawStars.message;
             starsErrorCode = rawStars?.code || null;
             break;
@@ -497,6 +567,27 @@ export default function LoginPage() {
               <strong>Rate Limit Active:</strong> Please wait {lockoutSeconds} seconds before submitting your next attempt.
             </div>
           </div>
+        ) : isTemporarilyLocked && temporaryLockout ? (
+          <div className="alert-banner warning login-lockout-banner" role="alert" aria-live="polite">
+            <Clock size={18} />
+            <div>
+              <strong>
+                Account temporarily locked
+                {temporaryLockout.durationMinutes ? ` (${temporaryLockout.durationMinutes} min cooldown)` : ''}.
+              </strong>{' '}
+              Too many failed sign-in attempts. You can try again in{' '}
+              <strong className="login-lockout-countdown">{formatCountdown(temporarySecondsLeft)}</strong>.
+              <div className="login-lockout-actions">
+                <button type="button" className="login-lockout-link" onClick={goToForgotPassword}>
+                  Forgot password?
+                </button>
+                <span className="login-lockout-hint">Resetting your password unlocks your account right away.</span>
+                <button type="button" className="login-lockout-link" onClick={handleRetryAfterUnlock}>
+                  Already unlocked? Try again
+                </button>
+              </div>
+            </div>
+          </div>
         ) : errorMessage ? (
           <div className="alert-banner danger">
             <AlertTriangle size={18} />
@@ -556,7 +647,7 @@ export default function LoginPage() {
                   setPassword(e.target.value);
                   if (errorMessage) setErrorMessage(null);
                 }}
-                disabled={isSubmitting || lockoutSeconds > 0}
+                disabled={isSubmitting || lockoutSeconds > 0 || isTemporarilyLocked}
                 autoComplete="current-password"
                 required
               />
@@ -594,10 +685,7 @@ export default function LoginPage() {
             <button
               type="button"
               className="forgot-password-link"
-              onClick={() => {
-                const idQuery = employeeId.trim() ? `?id=${encodeURIComponent(employeeId.trim())}` : '';
-                navigate(`/forgot-password${idQuery}`);
-              }}
+              onClick={goToForgotPassword}
               disabled={isSubmitting}
             >
               Forgot password?
@@ -608,7 +696,7 @@ export default function LoginPage() {
           <button
             type="submit"
             className="submit-btn login-hero-submit"
-            disabled={isSubmitting || lockoutSeconds > 0}
+            disabled={isSubmitting || lockoutSeconds > 0 || isTemporarilyLocked}
           >
             {isSubmitting ? (
               <>
@@ -617,6 +705,8 @@ export default function LoginPage() {
               </>
             ) : lockoutSeconds > 0 ? (
               <span>Locked ({lockoutSeconds}s)</span>
+            ) : isTemporarilyLocked ? (
+              <span>Locked ({formatCountdown(temporarySecondsLeft)})</span>
             ) : (
               <>
                 <span>Sign In to Speedex</span>
