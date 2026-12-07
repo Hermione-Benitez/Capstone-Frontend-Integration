@@ -582,9 +582,15 @@ describe('Capstone-Frontend-Integration Regression Tests', () => {
     const loginPath = path.resolve(rootDir, 'src/pages/LoginPage.tsx');
     const loginSource = fs.readFileSync(loginPath, 'utf-8');
 
-    it('classifies lockout reasons (failed/3 attempts, leave, deactivated, archived) in rateLimiter.ts', () => {
+    it('classifies lockout reasons (temporary, legacy failed, leave, deactivated, archived) in rateLimiter.ts', () => {
       assert.ok(rateLimiterSource.includes('export function classifyLockoutReason('), 'Should export classifyLockoutReason');
-      assert.ok(rateLimiterSource.includes('3 consecutive failed login attempts'), 'Should reference 3 consecutive failed login attempts');
+      assert.equal(
+        rateLimiterSource.includes('3 consecutive failed login attempts'),
+        false,
+        'Must NOT hardcode the former 3-attempt copy'
+      );
+      assert.ok(rateLimiterSource.includes("category: 'temporary'"), 'Should classify temporary lockouts');
+      assert.ok(rateLimiterSource.includes("category: 'failed'"), 'Should keep legacy permanent lockout classification');
       assert.ok(rateLimiterSource.includes("category: 'leave'"), 'Should classify leave reason');
       assert.ok(rateLimiterSource.includes("category: 'deactivated'"), 'Should classify deactivated reason');
       assert.ok(rateLimiterSource.includes("category: 'archived'"), 'Should classify archived reason');
@@ -749,6 +755,181 @@ describe('Capstone-Frontend-Integration Regression Tests', () => {
         (flowSource.match(/clearLockoutContext\(\)/g) || []).length >= 1,
         'finalizeAuthenticatedSession should call clearLockoutContext()'
       );
+    });
+  });
+
+  describe('Incremental Login Lockout: temporary AUTH_LOCKED_OUT countdown (Step 5 / EC-14)', () => {
+    let rl;
+    const memory = () => {
+      const map = new Map();
+      return {
+        getItem: (k) => (map.has(k) ? map.get(k) : null),
+        setItem: (k, v) => map.set(k, String(v)),
+        removeItem: (k) => map.delete(k),
+      };
+    };
+    const hadWindow = 'window' in globalThis;
+    const previousSessionStorage = globalThis.sessionStorage;
+    const loginSource = fs.readFileSync(path.resolve(rootDir, 'src/pages/LoginPage.tsx'), 'utf-8');
+    const lockedPageSource = fs.readFileSync(path.resolve(rootDir, 'src/pages/LockedAccountPage.tsx'), 'utf-8');
+
+    const temporaryMessage =
+      'Too many failed login attempts. Your account is temporarily locked for 15 minutes (Tier 1). Please try again in 15m 0s or use Forgot Password.';
+    const legacyMessage =
+      'Your account has been locked due to 3 consecutive failed login attempts. Please contact your Manager to reactivate your account.';
+
+    test.before(async () => {
+      // Transpile and import the real rateLimiter.ts so these tests run production code.
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'portal-lockout-'));
+      const out = ts.transpileModule(fs.readFileSync(path.resolve(rootDir, 'src/utils/rateLimiter.ts'), 'utf-8'), {
+        compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
+      }).outputText;
+      fs.writeFileSync(path.join(dir, 'rateLimiter.mjs'), out);
+      if (!hadWindow) globalThis.window = globalThis;
+      globalThis.sessionStorage = memory();
+      rl = await import(pathToFileURL(path.join(dir, 'rateLimiter.mjs')).href);
+    });
+
+    test.after(() => {
+      if (!hadWindow) delete globalThis.window;
+      globalThis.sessionStorage = previousSessionStorage;
+    });
+
+    it('recognizes AUTH_LOCKED_OUT as a STARS code so DMS/FOMS fallback is never attempted', () => {
+      assert.equal(rl.isStarsRecognizedErrorCode('AUTH_LOCKED_OUT'), true);
+      assert.equal(rl.isStarsRecognizedErrorCode('STARS_INVALID_CREDENTIALS'), true);
+      assert.equal(rl.isStarsRecognizedErrorCode('OTHER_ERROR'), false);
+      assert.equal(rl.isStarsRecognizedErrorCode(null), false);
+
+      // Mirrors LoginPage's starsRecognizedFailure for a lockout body that reached a non-429 status.
+      const starsRecognizedFailure =
+        rl.isTerminalAccountState(temporaryMessage) || rl.isStarsRecognizedErrorCode('AUTH_LOCKED_OUT');
+      assert.equal(starsRecognizedFailure, true);
+    });
+
+    it('distinguishes temporary lockouts from permanent restrictions', () => {
+      assert.equal(rl.isTemporaryLockout('AUTH_LOCKED_OUT', null), true);
+      assert.equal(rl.isTemporaryLockout(null, temporaryMessage), true);
+      assert.equal(rl.isTemporaryLockout(null, legacyMessage), false);
+      assert.equal(rl.isTemporaryLockout(null, 'Your account has been deactivated by a Manager.'), false);
+
+      assert.equal(rl.isTerminalAccountState(temporaryMessage), false, 'temporary lockout is not a terminal state');
+      assert.equal(rl.isTerminalAccountState(legacyMessage), true, 'legacy permanent lockout stays terminal');
+      assert.equal(rl.isTerminalAccountState('Your account has been deactivated by a Manager.'), true);
+      assert.equal(rl.isTerminalAccountState('Account is archived.'), true);
+      assert.equal(rl.isTerminalAccountState('Employee is currently On Leave.'), true);
+      assert.equal(rl.isTerminalAccountState('Invalid credentials. 4 attempt(s) remaining.'), false);
+    });
+
+    it('classifies temporary vs legacy permanent lockouts without the former 3-attempt copy', () => {
+      const temporary = rl.classifyLockoutReason(temporaryMessage);
+      assert.equal(temporary.category, 'temporary');
+      assert.equal(rl.classifyLockoutReason('', 'AUTH_LOCKED_OUT').category, 'temporary');
+
+      const legacy = rl.classifyLockoutReason(legacyMessage);
+      assert.equal(legacy.category, 'failed');
+      for (const c of [temporary, legacy]) {
+        assert.equal(/3 consecutive|3 failed/.test(`${c.description} ${c.explanationText}`), false);
+      }
+
+      assert.equal(rl.classifyLockoutReason('Employee is currently On Leave.').category, 'leave');
+      assert.equal(rl.classifyLockoutReason('Account is archived.').category, 'archived');
+      assert.equal(rl.classifyLockoutReason('Your account has been deactivated by a Manager.').category, 'deactivated');
+    });
+
+    it('formats the countdown as MM:SS', () => {
+      assert.equal(rl.formatCountdown(0), '00:00');
+      assert.equal(rl.formatCountdown(59), '00:59');
+      assert.equal(rl.formatCountdown(900), '15:00');
+      assert.equal(rl.formatCountdown(3600), '60:00');
+      assert.equal(rl.formatCountdown(-5), '00:00');
+      assert.equal(rl.formatCountdown(61.9), '01:01');
+    });
+
+    it('parses an AUTH_LOCKED_OUT body into a local deadline (retryAfterSeconds > Retry-After > lockoutEndUtc > 60s)', () => {
+      const now = 1_000_000;
+      const body = {
+        isSuccess: false,
+        code: 'AUTH_LOCKED_OUT',
+        message: temporaryMessage,
+        retryAfterSeconds: 900,
+        lockoutEndUtc: '2099-01-01T00:00:00Z',
+        lockoutTier: 1,
+      };
+      assert.deepEqual(rl.parseTemporaryLockout(body, null, now), {
+        deadlineMs: now + 900_000,
+        tier: 1,
+        durationMinutes: 15,
+      });
+
+      const headerOnly = rl.parseTemporaryLockout({ code: 'AUTH_LOCKED_OUT' }, 1800, now);
+      assert.equal(headerOnly.deadlineMs, now + 1_800_000);
+      assert.equal(headerOnly.tier, null);
+      assert.equal(headerOnly.durationMinutes, null);
+
+      // Zone-less timestamps are read as UTC.
+      const endOnly = rl.parseTemporaryLockout({ code: 'AUTH_LOCKED_OUT', lockoutEndUtc: '1970-01-01T00:20:00' }, null, now);
+      assert.equal(endOnly.deadlineMs, 20 * 60 * 1000);
+
+      const fallback = rl.parseTemporaryLockout({ code: 'AUTH_LOCKED_OUT' }, null, now);
+      assert.equal(fallback.deadlineMs, now + 60_000);
+
+      assert.equal(rl.parseTemporaryLockout({ code: 'STARS_INVALID_CREDENTIALS', retryAfterSeconds: 60 }, null, now), null);
+      assert.equal(rl.parseTemporaryLockout(null, 60, now), null);
+      assert.equal(rl.lockoutSecondsLeft(now + 1500, now), 2);
+      assert.equal(rl.lockoutSecondsLeft(now - 1, now), 0);
+    });
+
+    it('persists the temporary lockout per Employee ID and drops expired entries', () => {
+      const now = Date.now();
+      const lockout = { deadlineMs: now + 60_000, tier: 2, durationMinutes: 30 };
+      rl.saveTemporaryLockout(' EMP-001 ', lockout);
+      assert.deepEqual(rl.readTemporaryLockout('emp-001', now), lockout, 'lookup is trimmed and case-insensitive');
+      assert.equal(rl.readTemporaryLockout('EMP-002', now), null, 'another Employee ID is not blocked');
+
+      assert.equal(rl.readTemporaryLockout('EMP-001', now + 60_000), null, 'expired entry is not returned');
+      assert.equal(rl.readTemporaryLockout('EMP-001', now), null, 'expired entry was removed');
+
+      rl.saveTemporaryLockout('EMP-003', lockout);
+      rl.clearTemporaryLockout('EMP-003');
+      assert.equal(rl.readTemporaryLockout('EMP-003', now), null);
+    });
+
+    it('keeps temporary lockout timing in the /locked-account display context', () => {
+      rl.saveLockoutContext({
+        employeeId: 'EMP-001',
+        reason: temporaryMessage,
+        lockoutEndUtc: '2099-01-01T00:00:00.000Z',
+        lockoutTier: 1,
+      });
+      const ctx = rl.getLockoutContext();
+      assert.equal(ctx.lockoutEndUtc, '2099-01-01T00:00:00.000Z');
+      assert.equal(ctx.lockoutTier, 1);
+      rl.clearLockoutContext();
+      assert.equal(rl.getLockoutContext(), null);
+    });
+
+    it('LoginPage shows an inline countdown on 429 AUTH_LOCKED_OUT and keeps /locked-account for permanent states', () => {
+      assert.ok(loginSource.includes('parseTemporaryLockout(rawStars, parseRetryAfterSeconds(starsRes, 0) || null)'));
+      assert.ok(loginSource.includes('applyTemporaryLockout('), 'temporary lockout is applied inline');
+      assert.ok(loginSource.includes('useLockoutCountdown('), 'drift-free countdown hook');
+      assert.ok(loginSource.includes('readTemporaryLockout(employeeId)'), 'countdown survives refresh per Employee ID');
+      assert.ok(loginSource.includes('formatCountdown(temporarySecondsLeft)'), 'MM:SS countdown');
+      assert.ok(loginSource.includes('goToForgotPassword'), 'Forgot password self-service cue');
+      assert.ok(loginSource.includes('isTemporarilyLocked'), 'submit is disabled while locked');
+      assert.ok(loginSource.includes('isTerminalAccountState(failureReason)'), 'permanent states still route to /locked-account');
+      assert.ok(loginSource.includes('/locked-account?id='));
+      assert.equal(/Tier \{|lockoutTier\}/.test(loginSource), false, 'the tier is not shown in the UI');
+    });
+
+    it('LockedAccountPage renders a countdown for temporary lockouts and keeps the Manager guide for permanent ones', () => {
+      assert.ok(lockedPageSource.includes('useLockoutCountdown('));
+      assert.ok(lockedPageSource.includes('formatCountdown(secondsLeft)'));
+      assert.ok(lockedPageSource.includes('How to Regain Access'));
+      assert.ok(lockedPageSource.includes('Return to Login'));
+      assert.ok(lockedPageSource.includes('How to Unlock Your Account'));
+      assert.ok(lockedPageSource.includes('!isTerminalAccountState(reason)'), 'permanent reason wins over stale timing');
+      assert.equal(lockedPageSource.includes('3 consecutive'), false);
     });
   });
 

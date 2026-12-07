@@ -395,6 +395,39 @@
   color: #991b1b;
 }
 
+/* Temporary login lockout banner (countdown + recovery actions) */
+.login-lockout-countdown {
+  font-variant-numeric: tabular-nums;
+}
+
+.login-lockout-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: 6px;
+}
+
+.login-lockout-link {
+  padding: 0;
+  border: none;
+  background: none;
+  color: #92400e;
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.login-lockout-link:hover,
+.login-lockout-link:focus-visible {
+  color: #78350f;
+}
+
+.login-lockout-hint {
+  font-size: 0.76rem;
+}
+
 @keyframes slideDown {
   from {
     opacity: 0;
