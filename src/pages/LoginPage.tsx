@@ -240,6 +240,7 @@ export default function LoginPage() {
       let hasAcceptedTerms: boolean | undefined = true;
       let profileData: Record<string, any> | null = null;
       let failureReason = 'Invalid Employee ID or password.';
+      let starsFailureReason: string | null = null;
       let starsErrorCode: string | null = null;
 
       // 1. Primary Central Identity: Authenticate via STARS Backend
@@ -344,6 +345,7 @@ export default function LoginPage() {
               return;
             }
             failureReason = rawStars.message;
+            starsFailureReason = rawStars.message;
             starsErrorCode = rawStars?.code || null;
             break;
           }
@@ -516,6 +518,12 @@ export default function LoginPage() {
       }
 
       if (!authSuccess || !sessionPayload) {
+        // Never let a DMS/FOMS fallback terminal status (e.g. deactivated) override a
+        // non-terminal STARS failure such as invalid credentials into /locked-account.
+        if (starsFailureReason && !starsCentralTerminated && isTerminalAccountState(failureReason)) {
+          failureReason = starsFailureReason;
+        }
+
         if (isTerminalAccountState(failureReason)) {
           saveLockoutContext({
             employeeId: cleanId,
