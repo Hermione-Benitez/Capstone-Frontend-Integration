@@ -11,6 +11,39 @@ const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '..');
 
 describe('Capstone-Frontend-Integration Regression Tests', () => {
+  describe('MFA Trusted Device (Remember This Device) Portal Alignment', () => {
+    const loginSrc = fs.readFileSync(path.resolve(rootDir, 'src/pages/LoginPage.tsx'), 'utf-8');
+    const confirmSrc = fs.readFileSync(path.resolve(rootDir, 'src/pages/LoginConfirmationPage.tsx'), 'utf-8');
+
+    it('sends credentials: include on the STARS /api/Auth/login request only', () => {
+      const idx = loginSrc.indexOf('/api/Auth/login`');
+      assert.ok(idx > 0, 'STARS login fetch exists');
+      assert.match(loginSrc.slice(idx, idx + 200), /credentials: 'include'/);
+      for (const legacy of ['/api/auth/login`', '/api/auth/profile`']) {
+        let from = 0;
+        while ((from = loginSrc.indexOf(legacy, from)) !== -1) {
+          assert.doesNotMatch(loginSrc.slice(from, from + 200), /credentials: 'include'/, 'DMS/FOMS fallback stays untouched');
+          from += legacy.length;
+        }
+      }
+    });
+
+    it('sends credentials: include on MFA calls and rememberDevice defaults to false', () => {
+      const mfaFetch = confirmSrc.indexOf('/api/Auth/mfa/${path}`');
+      assert.ok(mfaFetch > 0, 'MFA fetch exists');
+      assert.ok(confirmSrc.slice(mfaFetch, mfaFetch + 120).includes("credentials: 'include'"));
+      assert.ok(confirmSrc.includes('const [rememberDevice, setRememberDevice] = useState(false)'));
+      assert.ok(confirmSrc.includes("postMfa('verify', { code, method: mode, rememberDevice })"));
+    });
+
+    it('renders the opt-in trust checkbox copy and clarifies the Employee ID checkbox', () => {
+      assert.ok(confirmSrc.includes('Trust this device for 30 days'));
+      assert.ok(confirmSrc.includes('Do not enable on shared computers.'));
+      assert.ok(loginSrc.includes('<span>Remember Employee ID</span>'));
+      assert.ok(!loginSrc.includes('<span>Remember me</span>'));
+    });
+  });
+
   describe('Vercel Proxy Rewrites Configuration', () => {
     const vercelConfigPath = path.join(rootDir, 'vercel.json');
     const vercelConfig = JSON.parse(fs.readFileSync(vercelConfigPath, 'utf8'));
@@ -364,7 +397,7 @@ describe('Capstone-Frontend-Integration Regression Tests', () => {
 
     it('calls /api/Auth/mfa/verify, /resend and /cancel against the STARS candidate that issued the challenge', () => {
       assert.ok(confirmSource.includes('`${challenge.mfaBaseUrl}/api/Auth/mfa/${path}`'));
-      assert.ok(confirmSource.includes("postMfa('verify', { code, method: mode })"));
+      assert.ok(confirmSource.includes("postMfa('verify', { code, method: mode, rememberDevice })"));
       assert.ok(confirmSource.includes("postMfa('resend')"));
       assert.ok(confirmSource.includes('sendMfaCancelBeacon(challenge)'));
       assert.ok(flowSource.includes('/api/Auth/mfa/cancel'));
@@ -372,7 +405,7 @@ describe('Capstone-Frontend-Integration Regression Tests', () => {
     });
 
     it('runs companion auth and routing only after a successful verify response', () => {
-      const verifyCall = confirmSource.indexOf("postMfa('verify', { code, method: mode })");
+      const verifyCall = confirmSource.indexOf("postMfa('verify', { code, method: mode, rememberDevice })");
       const completeCall = confirmSource.indexOf('await completeStarsLogin(');
       assert.ok(verifyCall > -1 && completeCall > verifyCall);
       assert.ok(confirmSource.includes('result.ok && result.body?.isSuccess && data && (data.accessToken || data.token)'));
