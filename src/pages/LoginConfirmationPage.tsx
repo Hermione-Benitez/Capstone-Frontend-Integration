@@ -308,7 +308,6 @@ export default function LoginConfirmationPage() {
             navigate,
             startTransition,
             rememberMe: challenge.rememberMe,
-            targetSystem: challenge.targetSystem,
           });
         } catch (err) {
           if ((err as Error)?.name === 'AbortError') return;

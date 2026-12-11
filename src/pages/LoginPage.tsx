@@ -11,8 +11,6 @@ import {
   Loader2,
   RefreshCw,
   Clock,
-  Layers,
-  ChevronDown,
 } from 'lucide-react';
 import {
   clearAuthSession,
@@ -20,15 +18,15 @@ import {
   revokeCentralSessions,
   parseJwtPayload,
   isSuperAdmin,
-  SYSTEM_DISPLAY_NAMES,
   type AuthSession,
-  type SystemKey,
 } from '../utils/auth';
 import {
   saveLockoutContext,
   clearLockoutContext,
   parseRetryAfterSeconds,
   isTerminalAccountState,
+  isStarsAttemptWarning,
+  isStarsRecognizedErrorCode,
   parseTemporaryLockout,
   saveTemporaryLockout,
   readTemporaryLockout,
@@ -49,180 +47,16 @@ import {
   fetchWithSameOriginRetry,
   isSameOriginProxy,
   type PostLoginContext,
-  type TargetSystem,
 } from '../utils/mfaAuthFlow';
-import {
-  DISCOVERY_DEBOUNCE_MS,
-  DISCOVERY_MIN_LENGTH,
-  discoverSystemsForIdentifier,
-  formatIdentifierInput,
-  normalizeDiscoveryIdentifier,
-  resolveAuthProvider,
-  resolveInitialSystemSelection,
-  type DiscoveredSystem,
-  type InitialSystemSelection,
-  type SystemDiscoveryResult,
-} from '../utils/systemDiscovery';
 import LegalDocumentModal, { type LegalDocType } from '../components/LegalDocumentModal';
 import AuthHeroLayout from '../components/AuthHeroLayout';
 import './LoginPage.css';
-
-const GENERIC_LOGIN_FAILURE = 'Invalid Employee ID or password.';
 
 function getRememberedId(): string {
   if (typeof window === 'undefined') return '';
   const isRemembered = localStorage.getItem(REMEMBER_ME_KEY) === 'true';
   if (!isRemembered) return '';
   return localStorage.getItem(REMEMBERED_ID_KEY) || '';
-}
-
-type CompanionLoginOutcome =
-  | { kind: 'session'; session: AuthSession }
-  | { kind: 'failure'; reason: string; unavailable: boolean };
-
-const isAbortError = (err: unknown) => (err as Error)?.name === 'AbortError';
-
-/** Signs a DMS-native account in against DMS only. */
-async function loginToDms(cleanId: string, password: string, signal: AbortSignal): Promise<CompanionLoginOutcome> {
-  let unavailable = false;
-  for (const candidate of getBackendCandidates('dms')) {
-    try {
-      const dmsRes = await fetch(`${candidate}/api/auth/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          employeeId: cleanId,
-          username: cleanId,
-          identifier: cleanId,
-          password,
-        }),
-        signal,
-      });
-
-      if (dmsRes.status >= 500) {
-        unavailable = true;
-        continue;
-      }
-
-      const rawDms = await dmsRes.json().catch(() => null);
-
-      if (dmsRes.ok && rawDms?.token) {
-        let role = rawDms.role;
-        let name = rawDms.name;
-        const claims = parseJwtPayload(rawDms.token);
-        if (claims) {
-          role = role || claims['http://schemas.microsoft.com/ws/2008/06/identity/claims/role'] || claims.role;
-          name = name || claims['http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name'] || claims.name;
-        }
-
-        // Fetch full user profile from DMS to resolve canonical name and role
-        let employeeName = name || cleanId;
-        let userRole = role || 'ADMIN';
-
-        try {
-          const profileRes = await fetch(`${candidate}/api/auth/profile`, {
-            method: 'GET',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${rawDms.token}`,
-            },
-            signal,
-          });
-          if (profileRes.ok) {
-            const profileBody = await profileRes.json().catch(() => null);
-            if (profileBody) {
-              employeeName = profileBody.name || employeeName;
-              userRole = profileBody.role || userRole;
-            }
-          }
-        } catch (profileErr) {
-          if (isAbortError(profileErr)) throw profileErr;
-          console.warn('Could not probe DMS profile:', profileErr);
-        }
-
-        // DMS-native accounts are scoped to DMS only (DMS's own role/systemAccess describe DMS
-        // modules, not STARS or FOMS access), except root superadmin '0000'.
-        return {
-          kind: 'session',
-          session: {
-            authToken: rawDms.token,
-            refreshToken: rawDms.refreshToken || '',
-            userRole,
-            employeeId: cleanId,
-            employeeName,
-            allowedSystems: isSuperAdmin(cleanId) ? ['STARS', 'DMS', 'FOMS'] : ['DMS'],
-            systemTokens: {
-              dms: { token: rawDms.token, refreshToken: rawDms.refreshToken || '', role: userRole },
-            },
-          },
-        };
-      }
-      if (rawDms?.message) {
-        return { kind: 'failure', reason: rawDms.message, unavailable: false };
-      }
-    } catch (err: unknown) {
-      if (isAbortError(err)) throw err;
-      unavailable = true;
-      console.warn(`DMS auth error on ${candidate}:`, err);
-    }
-  }
-  return { kind: 'failure', reason: GENERIC_LOGIN_FAILURE, unavailable };
-}
-
-/** Signs a FOMS-native account in against FOMS only. */
-async function loginToFoms(cleanId: string, password: string, signal: AbortSignal): Promise<CompanionLoginOutcome> {
-  let unavailable = false;
-  for (const candidate of getBackendCandidates('foms')) {
-    try {
-      const fomsRes = await fetch(`${candidate}/api/auth/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          employeeId: cleanId,
-          employeeNumber: cleanId,
-          username: cleanId,
-          identifier: cleanId,
-          password,
-        }),
-        signal,
-      });
-
-      if (fomsRes.status >= 500) {
-        unavailable = true;
-        continue;
-      }
-
-      const rawFoms = await fomsRes.json().catch(() => null);
-      const fomsData = rawFoms?.data || rawFoms;
-      const token = fomsData?.accessToken || fomsData?.tokens?.accessToken;
-
-      if (fomsRes.ok && token) {
-        const user = fomsData.user || fomsData.profile || {};
-        const refreshToken = fomsData.refreshToken || fomsData.tokens?.refreshToken || '';
-        const role = user.role || 'Accountant';
-        return {
-          kind: 'session',
-          session: {
-            authToken: token,
-            refreshToken,
-            userRole: role,
-            employeeId: user.employeeId || cleanId,
-            employeeName: user.fullName || user.name || cleanId,
-            allowedSystems: isSuperAdmin(cleanId) ? ['STARS', 'DMS', 'FOMS'] : ['FOMS'],
-            systemTokens: { foms: { token, refreshToken, role } },
-          },
-        };
-      }
-      if (rawFoms?.message || rawFoms?.error) {
-        return { kind: 'failure', reason: rawFoms.message || rawFoms.error, unavailable: false };
-      }
-    } catch (err: unknown) {
-      if (isAbortError(err)) throw err;
-      unavailable = true;
-      console.warn(`FOMS auth error on ${candidate}:`, err);
-    }
-  }
-  return { kind: 'failure', reason: GENERIC_LOGIN_FAILURE, unavailable };
 }
 
 export default function LoginPage() {
@@ -238,21 +72,11 @@ export default function LoginPage() {
   const [employeeId, setEmployeeId] = useState<string>(() => {
     const params = new URLSearchParams(window.location.search);
     const idParam = params.get('id') || params.get('employeeId') || '';
-    return formatIdentifierInput(idParam || getRememberedId());
+    if (idParam) return idParam;
+    return getRememberedId();
   });
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-
-  // Identifier-first system discovery: which systems hold the typed ID, and who checks the password.
-  const [discovery, setDiscovery] = useState<{
-    identifier: string;
-    options: DiscoveredSystem[];
-    isFallback: boolean;
-  } | null>(null);
-  const [isDiscovering, setIsDiscovering] = useState(false);
-  const [selectedSystem, setSelectedSystem] = useState<SystemKey | ''>('');
-  // The first lookup (remembered ID or ?id=) runs at once; later ones are debounced while typing.
-  const discoveryDelayRef = useRef(0);
 
   // Status and loading states
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -340,50 +164,6 @@ export default function LoginPage() {
     return () => clearInterval(interval);
   }, [lockoutSeconds]);
 
-  const applyDiscoveryResult = (identifier: string, result: SystemDiscoveryResult): InitialSystemSelection => {
-    const selection = resolveInitialSystemSelection(result);
-    setDiscovery({ identifier, options: selection.options, isFallback: selection.isFallback });
-    setSelectedSystem(selection.selectedKey);
-    return selection;
-  };
-
-  // Discover systems for the typed ID (debounced; a newer keystroke aborts the stale lookup).
-  useEffect(() => {
-    const delay = discoveryDelayRef.current;
-    discoveryDelayRef.current = DISCOVERY_DEBOUNCE_MS;
-
-    const identifier = normalizeDiscoveryIdentifier(employeeId);
-    if (identifier.length < DISCOVERY_MIN_LENGTH) {
-      setDiscovery(null);
-      setSelectedSystem('');
-      setIsDiscovering(false);
-      return;
-    }
-
-    const controller = new AbortController();
-    setIsDiscovering(true);
-    const timer = setTimeout(() => {
-      discoverSystemsForIdentifier(identifier, controller.signal)
-        .then((result) => {
-          if (!controller.signal.aborted) applyDiscoveryResult(identifier, result);
-        })
-        .catch(() => {
-          // aborted by a newer keystroke
-        })
-        .finally(() => {
-          if (!controller.signal.aborted) setIsDiscovering(false);
-        });
-    }, delay);
-
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [employeeId]);
-
-  const normalizedIdentifier = normalizeDiscoveryIdentifier(employeeId);
-  const currentDiscovery = discovery && discovery.identifier === normalizedIdentifier ? discovery : null;
-
   // Restore (or drop) the temporary lockout whenever the typed Employee ID changes, so another
   // Employee ID is never blocked by this one's countdown.
   useEffect(() => {
@@ -426,174 +206,7 @@ export default function LoginPage() {
     navigate(`/forgot-password${idQuery}`);
   };
 
-  const postLoginContext = (targetSystem?: TargetSystem): PostLoginContext => ({
-    navigate,
-    startTransition,
-    rememberMe,
-    targetSystem,
-  });
-
-  const goToLockedAccount = (cleanId: string, reason: string) => {
-    saveLockoutContext({ employeeId: cleanId, reason });
-    navigate(`/locked-account?id=${encodeURIComponent(cleanId)}`, {
-      state: { employeeId: cleanId, reason },
-      replace: true,
-    });
-  };
-
-  /**
-   * Authenticates strictly through STARS (MFA, trusted device, lockout, onboarding and privacy all
-   * apply). A STARS rejection is final: DMS and FOMS are never tried with this password.
-   */
-  const signInWithStars = async (cleanId: string, targetSystem: TargetSystem, abortController: AbortController) => {
-    let failureReason = GENERIC_LOGIN_FAILURE;
-    let starsReached = false;
-
-    for (const candidate of getBackendCandidates('stars')) {
-      try {
-        // Same-origin /api/stars is retried once on a transient 502/503/504 or network error before
-        // falling over to the cross-origin URL, which would drop the first-party device cookie.
-        const starsRes = await fetchWithSameOriginRetry(
-          candidate,
-          () =>
-            fetch(`${candidate}/api/Auth/login`, {
-              method: 'POST',
-              credentials: 'include',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                identifier: cleanId,
-                employeeNumber: cleanId,
-                employeeId: cleanId,
-                username: cleanId,
-                password,
-              }),
-              signal: abortController.signal,
-            }),
-          abortController.signal
-        );
-
-        const rawStars = await starsRes.json().catch(() => null);
-
-        if (starsRes.status === 429) {
-          // Temporary STARS login lockout: inline countdown, never /locked-account.
-          const temporary = parseTemporaryLockout(rawStars, parseRetryAfterSeconds(starsRes, 0) || null);
-          if (temporary) {
-            applyTemporaryLockout(cleanId, temporary, rawStars?.message);
-            return;
-          }
-
-          const retryAfter = parseRetryAfterSeconds(starsRes, 60);
-          setLockoutSeconds(retryAfter);
-          setErrorMessage(
-            rawStars?.message || 'Too many requests. Please wait a moment before trying again.'
-          );
-          return;
-        }
-
-        if (starsRes.ok && rawStars?.isSuccess) {
-          const data = rawStars.data || rawStars;
-
-          // Strictly response-driven: STARS Email OTP MFA. No session is saved and no DMS/FOMS
-          // companion call is fired until /login/confirm verifies the 6-digit code.
-          if (data.requiresMfa === true && data.mfaChallengeId && data.mfaChallengeToken) {
-            clearLockoutContext();
-            const remainingSeconds =
-              typeof data.remainingSeconds === 'number'
-                ? Math.max(0, data.remainingSeconds)
-                : data.mfaExpiresAt
-                  ? Math.max(0, Math.ceil((new Date(data.mfaExpiresAt).getTime() - Date.now()) / 1000))
-                  : MFA_DEFAULT_LIFETIME_SECONDS;
-
-            setPendingMfaChallenge({
-              mfaChallengeId: String(data.mfaChallengeId),
-              mfaChallengeToken: String(data.mfaChallengeToken),
-              maskedEmail: data.maskedEmail || 'your registered email',
-              availableMfaMethods:
-                Array.isArray(data.availableMfaMethods) && data.availableMfaMethods.includes('totp')
-                  ? ['totp', 'email']
-                  : ['email'],
-              // Older STARS builds email the code at login and omit this flag.
-              emailCodeSent: data.emailCodeSent !== false,
-              expiresAt: data.mfaExpiresAt || '',
-              remainingSeconds,
-              resendCooldownSeconds:
-                typeof data.resendCooldownSeconds === 'number'
-                  ? Math.max(0, data.resendCooldownSeconds)
-                  : MFA_DEFAULT_RESEND_COOLDOWN_SECONDS,
-              mfaBaseUrl: candidate,
-              sameOriginProxy: isSameOriginProxy(candidate),
-              cleanId,
-              rememberMe,
-              password,
-              issuedAtMs: Date.now(),
-              targetSystem,
-            });
-            setPassword('');
-            navigate('/login/confirm', { state: { mfaChallengeId: String(data.mfaChallengeId) } });
-            return;
-          }
-
-          // A pending-MFA response carries no tokens and default profile flags; it must never
-          // fall through to session handling (that would misroute to /onboarding).
-          if (data.requiresMfa === true) {
-            setErrorMessage('Unable to start verification. Please try signing in again.');
-            return;
-          }
-
-          await completeStarsLogin(data, candidate, cleanId, password, abortController, postLoginContext(targetSystem));
-          return;
-        } else if (rawStars?.message) {
-          // A temporary lockout body that reached a non-429 status (e.g. via a proxy) stays inline too.
-          const temporary = parseTemporaryLockout(rawStars, null);
-          if (temporary) {
-            applyTemporaryLockout(cleanId, temporary, rawStars.message);
-            return;
-          }
-          starsReached = true;
-          failureReason = rawStars.message;
-          break;
-        }
-      } catch (err: unknown) {
-        if (isAbortError(err)) throw err;
-        console.warn(`STARS auth error on ${candidate}:`, err);
-      }
-    }
-
-    if (!starsReached) {
-      setErrorMessage(`${SYSTEM_DISPLAY_NAMES.STARS} is temporarily unavailable. Please try again in a moment.`);
-      return;
-    }
-
-    // Deactivated, archived, on-leave or permanently locked STARS accounts go to /locked-account.
-    if (isTerminalAccountState(failureReason)) {
-      goToLockedAccount(cleanId, failureReason);
-      return;
-    }
-
-    setErrorMessage(failureReason);
-  };
-
-  /** Authenticates a DMS-only or FOMS-only account strictly against that system. */
-  const signInWithCompanion = async (provider: 'DMS' | 'FOMS', cleanId: string, signal: AbortSignal) => {
-    const outcome =
-      provider === 'DMS' ? await loginToDms(cleanId, password, signal) : await loginToFoms(cleanId, password, signal);
-
-    if (outcome.kind === 'session') {
-      finalizeAuthenticatedSession(outcome.session, cleanId, true, true, null, postLoginContext());
-      return;
-    }
-
-    if (isTerminalAccountState(outcome.reason)) {
-      goToLockedAccount(cleanId, outcome.reason);
-      return;
-    }
-
-    setErrorMessage(
-      outcome.unavailable
-        ? `${SYSTEM_DISPLAY_NAMES[provider]} is temporarily unavailable. Please try again in a moment.`
-        : outcome.reason
-    );
-  };
+  const postLoginContext = (): PostLoginContext => ({ navigate, startTransition, rememberMe });
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -621,36 +234,331 @@ export default function LoginPage() {
     setIsSubmitting(true);
 
     try {
-      // Submitted before the debounced lookup finished: discover once now.
-      let options = currentDiscovery?.options;
-      let chosenKey = selectedSystem;
-      if (!currentDiscovery) {
-        const result = await discoverSystemsForIdentifier(cleanId, abortController.signal);
-        const selection = applyDiscoveryResult(normalizeDiscoveryIdentifier(cleanId), result);
-        options = selection.options;
-        chosenKey = selection.selectedKey;
+      let authSuccess = false;
+      let sessionPayload: AuthSession | null = null;
+      let isPasswordChanged: boolean | undefined = true;
+      let hasAcceptedTerms: boolean | undefined = true;
+      let profileData: Record<string, any> | null = null;
+      let failureReason = 'Invalid Employee ID or password.';
+      let starsFailureReason: string | null = null;
+      let starsErrorCode: string | null = null;
+
+      // 1. Primary Central Identity: Authenticate via STARS Backend
+      const starsCandidates = getBackendCandidates('stars');
+      for (const candidate of starsCandidates) {
+        try {
+          // Same-origin /api/stars is retried once on a transient 502/503/504 or network error before
+          // falling over to the cross-origin URL, which would drop the first-party device cookie.
+          const starsRes = await fetchWithSameOriginRetry(
+            candidate,
+            () =>
+              fetch(`${candidate}/api/Auth/login`, {
+                method: 'POST',
+                credentials: 'include',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  identifier: cleanId,
+                  employeeNumber: cleanId,
+                  employeeId: cleanId,
+                  username: cleanId,
+                  password,
+                }),
+                signal: abortController.signal,
+              }),
+            abortController.signal
+          );
+
+          const rawStars = await starsRes.json().catch(() => null);
+
+          if (starsRes.status === 429) {
+            // Temporary STARS login lockout: inline countdown, never DMS/FOMS fallback, never /locked-account.
+            const temporary = parseTemporaryLockout(rawStars, parseRetryAfterSeconds(starsRes, 0) || null);
+            if (temporary) {
+              applyTemporaryLockout(cleanId, temporary, rawStars?.message);
+              return;
+            }
+
+            const retryAfter = parseRetryAfterSeconds(starsRes, 60);
+            setLockoutSeconds(retryAfter);
+            setErrorMessage(
+              rawStars?.message || 'Too many requests. Please wait a moment before trying again.'
+            );
+            return;
+          }
+
+          if (starsRes.ok && rawStars?.isSuccess) {
+            const data = rawStars.data || rawStars;
+
+            // Strictly response-driven: STARS Email OTP MFA. No session is saved and no DMS/FOMS
+            // companion call is fired until /login/confirm verifies the 6-digit code.
+            if (data.requiresMfa === true && data.mfaChallengeId && data.mfaChallengeToken) {
+              clearLockoutContext();
+              const remainingSeconds =
+                typeof data.remainingSeconds === 'number'
+                  ? Math.max(0, data.remainingSeconds)
+                  : data.mfaExpiresAt
+                    ? Math.max(0, Math.ceil((new Date(data.mfaExpiresAt).getTime() - Date.now()) / 1000))
+                    : MFA_DEFAULT_LIFETIME_SECONDS;
+
+              setPendingMfaChallenge({
+                mfaChallengeId: String(data.mfaChallengeId),
+                mfaChallengeToken: String(data.mfaChallengeToken),
+                maskedEmail: data.maskedEmail || 'your registered email',
+                availableMfaMethods:
+                  Array.isArray(data.availableMfaMethods) && data.availableMfaMethods.includes('totp')
+                    ? ['totp', 'email']
+                    : ['email'],
+                // Older STARS builds email the code at login and omit this flag.
+                emailCodeSent: data.emailCodeSent !== false,
+                expiresAt: data.mfaExpiresAt || '',
+                remainingSeconds,
+                resendCooldownSeconds:
+                  typeof data.resendCooldownSeconds === 'number'
+                    ? Math.max(0, data.resendCooldownSeconds)
+                    : MFA_DEFAULT_RESEND_COOLDOWN_SECONDS,
+                mfaBaseUrl: candidate,
+                sameOriginProxy: isSameOriginProxy(candidate),
+                cleanId,
+                rememberMe,
+                password,
+                issuedAtMs: Date.now(),
+              });
+              setPassword('');
+              navigate('/login/confirm', { state: { mfaChallengeId: String(data.mfaChallengeId) } });
+              return;
+            }
+
+            // A pending-MFA response carries no tokens and default profile flags; it must never
+            // fall through to session handling (that would misroute to /onboarding).
+            if (data.requiresMfa === true) {
+              setErrorMessage('Unable to start verification. Please try signing in again.');
+              return;
+            }
+
+            await completeStarsLogin(data, candidate, cleanId, password, abortController, postLoginContext());
+            return;
+          } else if (rawStars?.message) {
+            // A temporary lockout body that reached a non-429 status (e.g. via a proxy) stays inline too.
+            const temporary = parseTemporaryLockout(rawStars, null);
+            if (temporary) {
+              applyTemporaryLockout(cleanId, temporary, rawStars.message);
+              return;
+            }
+            failureReason = rawStars.message;
+            starsFailureReason = rawStars.message;
+            starsErrorCode = rawStars?.code || null;
+            break;
+          }
+        } catch (err: unknown) {
+          if ((err as Error)?.name === 'AbortError') return;
+          console.warn(`STARS central auth check error on ${candidate}:`, err);
+        }
       }
 
-      if (!options || options.length === 0) {
-        setErrorMessage(GENERIC_LOGIN_FAILURE);
+      // Check whether STARS central identity returned an explicit terminal account status
+      // (deactivated, inactive, locked) or a STARS-recognized failure (remaining-attempt warning,
+      // pending email verification, or missing access permissions). In those cases, fallback to
+      // companion systems (DMS/FOMS) MUST NOT be attempted.
+      const starsCentralTerminated = isTerminalAccountState(failureReason);
+      const starsRecognizedFailure =
+        starsCentralTerminated ||
+        isStarsAttemptWarning(failureReason) ||
+        isStarsRecognizedErrorCode(starsErrorCode) ||
+        failureReason.toLowerCase().includes('pending email verification') ||
+        failureReason.toLowerCase().includes('does not have access permissions');
+
+      // 2. Fallback: Authenticate via DMS for legacy accounts not yet synced
+      let dmsServerUnavailable = false;
+      if (!authSuccess && !starsRecognizedFailure) {
+        const dmsCandidates = getBackendCandidates('dms');
+        for (const candidate of dmsCandidates) {
+          try {
+            const dmsRes = await fetch(`${candidate}/api/auth/login`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                employeeId: cleanId,
+                username: cleanId,
+                identifier: cleanId,
+                password,
+              }),
+              signal: abortController.signal,
+            });
+
+            if (dmsRes.status >= 500) {
+              dmsServerUnavailable = true;
+              continue;
+            }
+
+            const rawDms = await dmsRes.json().catch(() => null);
+
+            if (dmsRes.ok && rawDms?.token) {
+              authSuccess = true;
+              let role = rawDms.role;
+              let name = rawDms.name;
+              const claims = parseJwtPayload(rawDms.token);
+              if (claims) {
+                role = role || claims['http://schemas.microsoft.com/ws/2008/06/identity/claims/role'] || claims.role;
+                name = name || claims['http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name'] || claims.name;
+              }
+
+              // Fetch full user profile from DMS to resolve canonical name, role, and system access
+              let employeeName = name || cleanId;
+              let userRole = role || 'ADMIN';
+              let systemAccess = 'All Systems';
+
+              try {
+                const profileRes = await fetch(`${candidate}/api/auth/profile`, {
+                  method: 'GET',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${rawDms.token}`,
+                  },
+                  signal: abortController.signal,
+                });
+                if (profileRes.ok) {
+                  const profileBody = await profileRes.json().catch(() => null);
+                  if (profileBody) {
+                    employeeName = profileBody.name || employeeName;
+                    userRole = profileBody.role || userRole;
+                    systemAccess = profileBody.systemAccess || systemAccess;
+                  }
+                }
+              } catch (profileErr) {
+                console.warn('Could not probe DMS profile:', profileErr);
+              }
+
+              // Compute allowed systems for DMS accounts
+              // DMS-native accounts (such as EMP-001) are scoped exclusively to DMS,
+              // unless the account is root superadmin ('0000') or was explicitly granted multi-system access in STARS.
+              // Note: DMS internal role ('ADMIN') and internal systemAccess ('All Systems') refer only to DMS internal
+              // feature modules (Delivery Tracker, Operations, Client Portal), NOT cross-system access to STARS or FOMS.
+              const allowedList: string[] = isSuperAdmin(cleanId) ? ['STARS', 'DMS', 'FOMS'] : ['DMS'];
+
+              sessionPayload = {
+                authToken: rawDms.token,
+                refreshToken: rawDms.refreshToken || '',
+                userRole: userRole,
+                employeeId: cleanId,
+                employeeName: employeeName,
+                allowedSystems: allowedList,
+                systemTokens: {
+                  dms: {
+                    token: rawDms.token,
+                    refreshToken: rawDms.refreshToken || '',
+                    role: userRole,
+                  },
+                },
+              };
+              break;
+            } else if (rawDms?.message) {
+              failureReason = rawDms.message;
+              break;
+            }
+          } catch (err: unknown) {
+            if ((err as Error)?.name === 'AbortError') return;
+            dmsServerUnavailable = true;
+            console.warn(`DMS fallback auth check error on ${candidate}:`, err);
+          }
+        }
+      }
+
+      // 3. Fallback: Authenticate via FOMS for legacy accounts not yet synced
+      // NOTE: Even if DMS returned an error for this ID, EMP-* IDs exist in both DMS and FOMS.
+      // Therefore FOMS must still be evaluated unless STARS explicitly terminated or recognized the failure.
+      if (!authSuccess && !starsRecognizedFailure) {
+        const fomsCandidates = getBackendCandidates('foms');
+        for (const candidate of fomsCandidates) {
+          try {
+            const fomsRes = await fetch(`${candidate}/api/auth/login`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                employeeId: cleanId,
+                employeeNumber: cleanId,
+                username: cleanId,
+                identifier: cleanId,
+                password,
+              }),
+              signal: abortController.signal,
+            });
+
+            const rawFoms = await fomsRes.json().catch(() => null);
+            const fomsData = rawFoms?.data || rawFoms;
+            const token = fomsData?.accessToken || fomsData?.tokens?.accessToken;
+
+            if (fomsRes.ok && token) {
+              authSuccess = true;
+              const user = fomsData.user || fomsData.profile || {};
+              sessionPayload = {
+                authToken: token,
+                refreshToken: fomsData.refreshToken || fomsData.tokens?.refreshToken || '',
+                userRole: user.role || 'Accountant',
+                employeeId: user.employeeId || cleanId,
+                employeeName: user.fullName || user.name || cleanId,
+                allowedSystems: isSuperAdmin(cleanId) ? ['STARS', 'DMS', 'FOMS'] : ['FOMS'],
+                systemTokens: {
+                  foms: {
+                    token: token,
+                    refreshToken: fomsData.refreshToken || fomsData.tokens?.refreshToken || '',
+                    role: user.role || 'Accountant',
+                  },
+                },
+              };
+              break;
+            } else if (rawFoms?.message || rawFoms?.error) {
+              failureReason = rawFoms.message || rawFoms.error;
+              break;
+            }
+          } catch (err: unknown) {
+            if ((err as Error)?.name === 'AbortError') return;
+            console.warn(`FOMS fallback auth check error on ${candidate}:`, err);
+          }
+        }
+      }
+
+      if (!authSuccess || !sessionPayload) {
+        // Never let a DMS/FOMS fallback terminal status (e.g. deactivated) override a
+        // non-terminal STARS failure such as invalid credentials into /locked-account.
+        if (starsFailureReason && !starsCentralTerminated && isTerminalAccountState(failureReason)) {
+          failureReason = starsFailureReason;
+        }
+
+        if (isTerminalAccountState(failureReason)) {
+          saveLockoutContext({
+            employeeId: cleanId,
+            reason: failureReason,
+          });
+          navigate(`/locked-account?id=${encodeURIComponent(cleanId)}`, {
+            state: {
+              employeeId: cleanId,
+              reason: failureReason,
+            },
+            replace: true,
+          });
+          return;
+        }
+
+        if (dmsServerUnavailable) {
+          setErrorMessage('Delivery Management System is temporarily unavailable. Please try again in a moment.');
+          return;
+        }
+
+        setErrorMessage(failureReason);
         return;
       }
 
-      const chosen = options.find((option) => option.key === chosenKey);
-      if (!chosen) {
-        setErrorMessage('Please select the system you want to sign in to.');
-        return;
-      }
-
-      // The password goes only to the system that owns it for the chosen option.
-      const provider = resolveAuthProvider(chosen);
-      if (provider === 'STARS') {
-        await signInWithStars(cleanId, chosen.key.toLowerCase() as TargetSystem, abortController);
-      } else {
-        await signInWithCompanion(provider, cleanId, abortController.signal);
-      }
+      // Authentication Successful (DMS/FOMS fallback path)
+      finalizeAuthenticatedSession(
+        sessionPayload,
+        cleanId,
+        isPasswordChanged,
+        hasAcceptedTerms,
+        profileData,
+        postLoginContext()
+      );
     } catch (err: unknown) {
-      if (isAbortError(err)) return;
+      if ((err as Error)?.name === 'AbortError') return;
       console.error('Login error:', err);
       setErrorMessage('Unable to connect to authentication servers. Please verify your internet connection.');
     } finally {
@@ -726,71 +634,18 @@ export default function LoginPage() {
                 id="employee-id"
                 type="text"
                 className="field-input"
-                placeholder="Enter your Employee ID (e.g. EMP-001)"
+                placeholder="Enter your Employee ID"
                 value={employeeId}
                 onChange={(e) => {
-                  // Employee IDs are uppercased as typed or pasted, even with Caps Lock off; emails are left as typed.
-                  setEmployeeId(formatIdentifierInput(e.target.value));
+                  setEmployeeId(e.target.value);
                   if (errorMessage) setErrorMessage(null);
                 }}
                 disabled={isSubmitting || lockoutSeconds > 0}
                 autoComplete="username"
-                autoCapitalize="characters"
-                spellCheck={false}
                 required
               />
             </div>
-            {isDiscovering && !currentDiscovery && (
-              <p className="login-field-hint" aria-live="polite">
-                Checking which systems use this ID...
-              </p>
-            )}
           </div>
-
-          {/* System (shown once the Employee ID matches at least one system) */}
-          {currentDiscovery && currentDiscovery.options.length > 0 && (
-            <div className="field-group">
-              <label htmlFor="system-select" className="field-label">
-                System <span className="login-req-star">*</span>
-              </label>
-              <div className="field-wrapper login-system-wrapper">
-                <span className="field-icon">
-                  <Layers size={17} />
-                </span>
-                <select
-                  id="system-select"
-                  className="field-input login-system-select"
-                  value={selectedSystem}
-                  onChange={(e) => {
-                    setSelectedSystem(e.target.value as SystemKey | '');
-                    if (errorMessage) setErrorMessage(null);
-                  }}
-                  disabled={isSubmitting || lockoutSeconds > 0 || isTemporarilyLocked}
-                  aria-describedby={currentDiscovery.isFallback ? 'system-select-hint' : undefined}
-                  required
-                >
-                  {currentDiscovery.options.length > 1 && (
-                    <option value="" disabled>
-                      Select a system...
-                    </option>
-                  )}
-                  {currentDiscovery.options.map((option) => (
-                    <option key={option.key} value={option.key}>
-                      {option.fullName}
-                    </option>
-                  ))}
-                </select>
-                <span className="login-system-chevron" aria-hidden="true">
-                  <ChevronDown size={16} />
-                </span>
-              </div>
-              {currentDiscovery.isFallback && (
-                <p id="system-select-hint" className="login-field-hint">
-                  We could not confirm which systems use this ID right now. Choose the system you want to sign in to.
-                </p>
-              )}
-            </div>
-          )}
 
           {/* Password */}
           <div className="field-group">

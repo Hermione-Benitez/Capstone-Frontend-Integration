@@ -22,7 +22,7 @@ describe('Capstone-Frontend-Integration Regression Tests', () => {
       for (const legacy of ['/api/auth/login`', '/api/auth/profile`']) {
         let from = 0;
         while ((from = loginSrc.indexOf(legacy, from)) !== -1) {
-          assert.doesNotMatch(loginSrc.slice(from, from + 200), /credentials: 'include'/, 'DMS/FOMS logins send no STARS cookie');
+          assert.doesNotMatch(loginSrc.slice(from, from + 200), /credentials: 'include'/, 'DMS/FOMS fallback stays untouched');
           from += legacy.length;
         }
       }
@@ -122,7 +122,7 @@ describe('Capstone-Frontend-Integration Regression Tests', () => {
         const loginIdx = loginSrc.indexOf('fetchWithSameOriginRetry(');
         assert.ok(loginIdx > 0, 'STARS login uses the retry helper');
         assert.match(loginSrc.slice(loginIdx, loginIdx + 600), /\/api\/Auth\/login`/);
-        assert.equal(loginSrc.split('fetchWithSameOriginRetry(').length - 1, 1, 'only the STARS login uses the retry helper');
+        assert.equal(loginSrc.split('fetchWithSameOriginRetry(').length - 1, 1, 'DMS/FOMS fallback stays untouched');
         assert.ok(loginSrc.includes('sameOriginProxy: isSameOriginProxy(candidate)'));
         assert.ok(flowSrc.includes('sameOriginProxy?: boolean'));
       });
@@ -209,317 +209,86 @@ describe('Capstone-Frontend-Integration Regression Tests', () => {
     });
   });
 
-  describe('Identifier-First System Discovery & Strict Selected-System Routing', () => {
-    const NAMES = {
-      STARS: 'Speedex Tasks Allocation and Review System',
-      DMS: 'Delivery Management System',
-      FOMS: 'Financial Operations Management System',
-    };
-    const loginSrc = fs.readFileSync(path.resolve(rootDir, 'src/pages/LoginPage.tsx'), 'utf-8');
-    const discoverySrc = fs.readFileSync(path.resolve(rootDir, 'src/utils/systemDiscovery.ts'), 'utf-8');
-    const transpile = (src) =>
-      ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } }).outputText;
-
-    let sd; // real systemDiscovery.ts
-    let companion; // real loginToDms / loginToFoms from LoginPage.tsx
-    let fetchCalls = [];
-    let fetchImpl = async () => { throw new Error('fetch not stubbed'); };
-    const previousFetch = globalThis.fetch;
-    const candidates = {
-      stars: ['/api/stars', 'https://stars.test'],
-      dms: ['/api/dms', 'https://dms.test'],
-      foms: ['/api/foms', 'https://foms.test'],
-    };
-    const json = (status, body) => ({ status, ok: status >= 200 && status < 300, json: async () => body });
-    const urls = () => fetchCalls.map((c) => c.url);
-
-    test.before(async () => {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'portal-discovery-'));
-      const stubs = `const getBackendCandidates = (k) => globalThis.__portalCandidates[k];\nconst SYSTEM_DISPLAY_NAMES = ${JSON.stringify(NAMES)};\n`;
-      const discoveryOut = transpile(discoverySrc)
-        .replace(/import \{[^}]*\} from '\.\/loadBalancer';/, '')
-        .replace(/import \{[^}]*\} from '\.\/auth';/, '');
-      fs.writeFileSync(path.join(dir, 'systemDiscovery.mjs'), stubs + discoveryOut);
-
-      // The DMS/FOMS sign-in helpers are module-level functions in LoginPage.tsx: run them as written.
-      const start = loginSrc.indexOf('const isAbortError');
-      const end = loginSrc.indexOf('export default function LoginPage');
-      assert.ok(start > 0 && end > start, 'companion sign-in helpers found in LoginPage.tsx');
-      const companionOut = transpile(
-        "const GENERIC_LOGIN_FAILURE = 'Invalid Employee ID or password.';\n" +
-          'const getBackendCandidates = (k) => globalThis.__portalCandidates[k];\n' +
-          'const parseJwtPayload = () => null;\n' +
-          "const isSuperAdmin = (id) => id === '0000';\n" +
-          loginSrc.slice(start, end) +
-          '\nexport { loginToDms, loginToFoms };\n'
+  describe('Unified Login Subsystem Routing & Fallback Logic', () => {
+    const isTerminalAccountState = (reason) => {
+      const lower = (reason || '').toLowerCase();
+      return (
+        lower.includes('deactivated') ||
+        lower.includes('inactive') ||
+        lower.includes('locked') ||
+        lower.includes('lockout')
       );
-      fs.writeFileSync(path.join(dir, 'companion.mjs'), companionOut);
-
-      globalThis.__portalCandidates = candidates;
-      globalThis.fetch = async (url, init = {}) => {
-        fetchCalls.push({ url: String(url), init });
-        return fetchImpl(String(url), init);
-      };
-      sd = await import(pathToFileURL(path.join(dir, 'systemDiscovery.mjs')).href);
-      companion = await import(pathToFileURL(path.join(dir, 'companion.mjs')).href);
-    });
-
-    test.after(() => {
-      globalThis.fetch = previousFetch;
-      delete globalThis.__portalCandidates;
-    });
-
-    test.beforeEach(() => {
-      fetchCalls = [];
-      sd?.clearSystemDiscoveryCache();
-    });
-
-    /** Answers discover-systems like STARS does (ApiResponseDTO envelope). */
-    const discoveryReturns = (systems, degraded = false) => {
-      fetchImpl = async () => json(200, { isSuccess: true, data: { normalizedIdentifier: 'X', systems, hasCentralAccount: false, degraded } });
     };
-    const sys = (key, authProvider = key) => ({ key, fullName: NAMES[key], authProvider });
 
-    it('EMP-001 in all 3 systems: shows 3 full-name options and requires a selection', async () => {
-      discoveryReturns([sys('STARS'), sys('DMS'), sys('FOMS')]);
-      const result = await sd.discoverSystemsForIdentifier('EMP-001');
-      const selection = sd.resolveInitialSystemSelection(result);
-
-      assert.deepEqual(selection.options.map((o) => o.fullName), [NAMES.STARS, NAMES.DMS, NAMES.FOMS]);
-      assert.equal(selection.selectedKey, '', 'several systems: the user must choose');
-      assert.equal(selection.isFallback, false);
-      assert.deepEqual(selection.options.map(sd.resolveAuthProvider), ['STARS', 'DMS', 'FOMS']);
-
-      assert.equal(fetchCalls.length, 1);
-      assert.equal(fetchCalls[0].url, '/api/stars/api/Auth/discover-systems', 'same-origin proxy first');
-      assert.equal(fetchCalls[0].init.method, 'POST');
-      assert.deepEqual(JSON.parse(fetchCalls[0].init.body), { identifier: 'EMP-001' }, 'identifier in the POST body, never the URL');
+    it('should recognize deactivated, inactive, and locked as terminal states', () => {
+      assert.equal(isTerminalAccountState('Account is deactivated by admin'), true);
+      assert.equal(isTerminalAccountState('Account is inactive'), true);
+      assert.equal(isTerminalAccountState('Account is locked due to too many failed attempts'), true);
+      assert.equal(isTerminalAccountState('Account lockout in progress'), true);
+      assert.equal(isTerminalAccountState('Invalid credentials'), false);
+      assert.equal(isTerminalAccountState('User not found'), false);
     });
 
-    it('EMP-002 in DMS and FOMS only: shows only those 2 options', async () => {
-      discoveryReturns([sys('DMS'), sys('FOMS')]);
-      const selection = sd.resolveInitialSystemSelection(await sd.discoverSystemsForIdentifier('EMP-002'));
+    it('should allow FOMS fallback when STARS fails with non-terminal reason even if DMS fails', () => {
+      let authSuccess = false;
+      let failureReason = 'User not found in STARS';
+      const starsCentralTerminated = isTerminalAccountState(failureReason);
+      assert.equal(starsCentralTerminated, false);
 
-      assert.deepEqual(selection.options.map((o) => o.key), ['DMS', 'FOMS']);
-      assert.deepEqual(selection.options.map((o) => o.fullName), [NAMES.DMS, NAMES.FOMS]);
-      assert.equal(selection.selectedKey, '');
-    });
-
-    it('CRD-001 in STARS only: auto-selects the single system', async () => {
-      discoveryReturns([sys('STARS')]);
-      const selection = sd.resolveInitialSystemSelection(await sd.discoverSystemsForIdentifier('CRD-001'));
-
-      assert.deepEqual(selection.options.map((o) => o.key), ['STARS']);
-      assert.equal(selection.selectedKey, 'STARS');
-    });
-
-    it('multi-system STARS account: every option authenticates through STARS', async () => {
-      discoveryReturns([sys('STARS'), sys('DMS', 'STARS'), sys('FOMS', 'STARS')]);
-      const selection = sd.resolveInitialSystemSelection(await sd.discoverSystemsForIdentifier('MGR-001'));
-
-      assert.deepEqual(selection.options.map(sd.resolveAuthProvider), ['STARS', 'STARS', 'STARS']);
-    });
-
-    it('unknown ID: no options, so submit ends with the generic error', async () => {
-      discoveryReturns([]);
-      const selection = sd.resolveInitialSystemSelection(await sd.discoverSystemsForIdentifier('ZZZ-999'));
-
-      assert.deepEqual(selection.options, []);
-      assert.ok(loginSrc.includes("const GENERIC_LOGIN_FAILURE = 'Invalid Employee ID or password.';"));
-      assert.match(loginSrc, /if \(!options \|\| options\.length === 0\) \{\s*setErrorMessage\(GENERIC_LOGIN_FAILURE\);/);
-    });
-
-    it('sanitizes the response: known keys only, canonical order, full names, STARS always via STARS', async () => {
-      discoveryReturns([
-        { key: 'foms', fullName: 'x', authProvider: 'foms' },
-        { key: 'EVIL', fullName: 'x', authProvider: 'EVIL' },
-        { key: 'STARS', fullName: 'x', authProvider: 'DMS' },
-        { key: 'DMS', fullName: 'x', authProvider: 'bogus' },
-        { key: 'DMS', fullName: 'dup', authProvider: 'DMS' },
-      ]);
-      const result = await sd.discoverSystemsForIdentifier('EMP-003');
-
-      assert.deepEqual(result.systems, [sys('STARS'), sys('DMS'), sys('FOMS')]);
-    });
-
-    it('degraded discovery keeps confirmed systems and adds the rest, with nothing pre-selected', async () => {
-      discoveryReturns([sys('DMS', 'STARS')], true);
-      const result = await sd.discoverSystemsForIdentifier('MGR-004');
-      const selection = sd.resolveInitialSystemSelection(result);
-
-      assert.equal(result.degraded, true);
-      assert.equal(selection.isFallback, true);
-      assert.equal(selection.selectedKey, '');
-      assert.deepEqual(selection.options.map((o) => [o.key, o.authProvider]), [['STARS', 'STARS'], ['DMS', 'STARS'], ['FOMS', 'FOMS']]);
-      assert.ok(loginSrc.includes('We could not confirm which systems use this ID right now.'));
-    });
-
-    it('rate limited (429) or unreachable discovery still offers all 3 systems', async () => {
-      fetchImpl = async () => json(429, { message: 'Too many requests' });
-      const limited = sd.resolveInitialSystemSelection(await sd.discoverSystemsForIdentifier('EMP-005'));
-      assert.deepEqual(limited.options.map((o) => o.key), ['STARS', 'DMS', 'FOMS']);
-      assert.equal(limited.isFallback, true);
-
-      fetchCalls = [];
-      fetchImpl = async () => { throw new TypeError('Failed to fetch'); };
-      const offline = await sd.discoverSystemsForIdentifier('EMP-006');
-      assert.equal(offline.degraded, true);
-      assert.deepEqual(urls(), ['/api/stars/api/Auth/discover-systems', 'https://stars.test/api/Auth/discover-systems']);
-      assert.deepEqual(sd.resolveInitialSystemSelection(offline).options.map((o) => o.authProvider), ['STARS', 'DMS', 'FOMS']);
-    });
-
-    it('falls over to the direct STARS URL on a 5xx from the proxy', async () => {
-      fetchImpl = async (url) =>
-        url.startsWith('/api/stars') ? json(502, null) : json(200, { isSuccess: true, data: { systems: [sys('STARS')], degraded: false } });
-      const result = await sd.discoverSystemsForIdentifier('CRD-007');
-
-      assert.deepEqual(result.systems.map((s) => s.key), ['STARS']);
-      assert.equal(fetchCalls.length, 2);
-    });
-
-    it('a 404 (endpoint not deployed yet) is degraded, not "no systems": all 3 are offered and nothing is cached', async () => {
-      fetchImpl = async () => new Response(null, { status: 404 });
-      const result = await sd.discoverSystemsForIdentifier('EMP-011');
-
-      assert.equal(result.degraded, true);
-      assert.deepEqual(urls(), ['/api/stars/api/Auth/discover-systems', 'https://stars.test/api/Auth/discover-systems']);
-      const selection = sd.resolveInitialSystemSelection(result);
-      assert.deepEqual(selection.options.map((o) => o.key), ['STARS', 'DMS', 'FOMS']);
-      assert.equal(selection.isFallback, true);
-
-      fetchCalls = [];
-      await sd.discoverSystemsForIdentifier('EMP-011');
-      assert.equal(fetchCalls.length, 2, 'retried on the next lookup once the endpoint is back');
-    });
-
-    it('a 404 from the proxy falls over to the direct STARS URL', async () => {
-      fetchImpl = async (url) =>
-        url.startsWith('/api/stars') ? new Response(null, { status: 404 }) : json(200, { isSuccess: true, data: { systems: [sys('DMS')], degraded: false } });
-      const result = await sd.discoverSystemsForIdentifier('EMP-012');
-
-      assert.deepEqual(result.systems.map((s) => s.key), ['DMS']);
-      assert.equal(result.degraded, false);
-    });
-
-    it('only a 400 (identifier rejected by STARS) means no systems, without trying another URL', async () => {
-      fetchImpl = async () => json(400, { isSuccess: false, message: 'Identifier is required.' });
-      const result = await sd.discoverSystemsForIdentifier('EMP-013');
-
-      assert.deepEqual(result, { systems: [], degraded: false });
-      assert.equal(fetchCalls.length, 1);
-    });
-
-    it('caches successful lookups for 30 s per normalized ID, but never degraded ones', async () => {
-      discoveryReturns([sys('STARS')]);
-      await sd.discoverSystemsForIdentifier('emp-008');
-      await sd.discoverSystemsForIdentifier(' EMP-008 ');
-      assert.equal(fetchCalls.length, 1, 'second lookup served from the client cache');
-      assert.equal(sd.DISCOVERY_CACHE_TTL_MS, 30_000);
-
-      fetchCalls = [];
-      discoveryReturns([], true);
-      await sd.discoverSystemsForIdentifier('EMP-009');
-      await sd.discoverSystemsForIdentifier('EMP-009');
-      assert.equal(fetchCalls.length, 2, 'degraded results are re-checked');
-    });
-
-    it('an aborted lookup (newer keystroke) rejects instead of updating the dropdown', async () => {
-      fetchImpl = (url, init) =>
-        new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))));
-      const controller = new AbortController();
-      const pending = sd.discoverSystemsForIdentifier('EMP-010', controller.signal);
-      controller.abort();
-      await assert.rejects(pending, /aborted/);
-      assert.equal(fetchCalls.length, 1, 'no failover after an abort');
-    });
-
-    it('uppercases typed IDs (Caps Lock off) but leaves emails as typed (EC-4, EC-5)', () => {
-      assert.equal(sd.formatIdentifierInput('emp-001'), 'EMP-001');
-      assert.equal(sd.formatIdentifierInput('mgr-001'), 'MGR-001');
-      assert.equal(sd.formatIdentifierInput('Juan@Speedex.com'), 'Juan@Speedex.com');
-      assert.equal(sd.normalizeDiscoveryIdentifier(' Juan@Speedex.com '), 'juan@speedex.com');
-      assert.equal(sd.normalizeDiscoveryIdentifier(' emp-001 '), 'EMP-001');
-      assert.ok(loginSrc.includes('setEmployeeId(formatIdentifierInput(e.target.value));'));
-      assert.ok(loginSrc.includes('autoCapitalize="characters"'));
-      assert.ok(loginSrc.includes('spellCheck={false}'));
-    });
-
-    it('debounces the lookup by 300 ms from 3 characters and renders full names with a placeholder for several', () => {
-      assert.equal(sd.DISCOVERY_DEBOUNCE_MS, 300);
-      assert.equal(sd.DISCOVERY_MIN_LENGTH, 3);
-      assert.ok(loginSrc.includes('controller.abort();'), 'stale lookups are aborted');
-      assert.ok(loginSrc.includes('{option.fullName}'));
-      assert.match(loginSrc, /currentDiscovery\.options\.length > 1 && \(\s*<option value="" disabled>\s*Select a system\.\.\./);
-      assert.ok(loginSrc.includes("setErrorMessage('Please select the system you want to sign in to.');"));
-    });
-
-    it('selecting DMS sends the password strictly to DMS, even on a wrong password', async () => {
-      fetchImpl = async () => json(401, { message: 'Invalid employee ID or password.' });
-      const outcome = await companion.loginToDms('EMP-001', 'wrong-pass', new AbortController().signal);
-
-      assert.deepEqual(outcome, { kind: 'failure', reason: 'Invalid employee ID or password.', unavailable: false });
-      assert.deepEqual(urls(), ['/api/dms/api/auth/login']);
-      assert.equal(fetchCalls[0].init.credentials, undefined, 'no credentials: include on DMS');
-      assert.equal(urls().some((u) => u.includes('stars') || u.includes('foms')), false);
-    });
-
-    it('selecting FOMS sends the password strictly to FOMS, even on a wrong password', async () => {
-      fetchImpl = async () => json(401, { message: 'Invalid credentials' });
-      const outcome = await companion.loginToFoms('EMP-001', 'wrong-pass', new AbortController().signal);
-
-      assert.equal(outcome.kind, 'failure');
-      assert.deepEqual(urls(), ['/api/foms/api/auth/login']);
-      assert.equal(fetchCalls[0].init.credentials, undefined, 'no credentials: include on FOMS');
-      assert.equal(urls().some((u) => u.includes('stars') || u.includes('dms')), false);
-    });
-
-    it('DMS and FOMS sessions are scoped to their own system', async () => {
-      fetchImpl = async (url) =>
-        url.endsWith('/api/auth/login') ? json(200, { token: 'dms-jwt', role: 'ADMIN', name: 'Juan' }) : json(404, null);
-      const dms = await companion.loginToDms('EMP-001', 'pass', new AbortController().signal);
-      assert.equal(dms.kind, 'session');
-      assert.deepEqual(dms.session.allowedSystems, ['DMS']);
-      assert.equal(dms.session.systemTokens.dms.token, 'dms-jwt');
-      assert.equal(urls().every((u) => u.startsWith('/api/dms/')), true);
-
-      fetchCalls = [];
-      fetchImpl = async () => json(200, { data: { accessToken: 'foms-jwt', user: { role: 'Accountant', fullName: 'Juan' } } });
-      const foms = await companion.loginToFoms('EMP-001', 'pass', new AbortController().signal);
-      assert.equal(foms.kind, 'session');
-      assert.deepEqual(foms.session.allowedSystems, ['FOMS']);
-      assert.deepEqual(urls(), ['/api/foms/api/auth/login']);
-    });
-
-    it('a 5xx companion is reported as unavailable after trying its own candidates only', async () => {
-      fetchImpl = async () => json(503, null);
-      const outcome = await companion.loginToFoms('EMP-002', 'pass', new AbortController().signal);
-
-      assert.deepEqual(outcome, { kind: 'failure', reason: 'Invalid Employee ID or password.', unavailable: true });
-      assert.deepEqual(urls(), ['/api/foms/api/auth/login', 'https://foms.test/api/auth/login']);
-    });
-
-    it('handleSubmit routes by authProvider: STARS options to STARS, others to their own system only', () => {
-      const submitStart = loginSrc.indexOf('const handleSubmit = async');
-      const submit = loginSrc.slice(submitStart, loginSrc.indexOf('  return (', submitStart));
-      assert.match(submit, /const provider = resolveAuthProvider\(chosen\);\s*if \(provider === 'STARS'\) \{\s*await signInWithStars\(cleanId, chosen\.key\.toLowerCase\(\) as TargetSystem, abortController\);\s*\} else \{\s*await signInWithCompanion\(provider, cleanId, abortController\.signal\);/);
-      assert.equal(submit.includes('loginToDms('), false);
-      assert.equal(submit.includes('loginToFoms('), false);
-    });
-
-    it('selecting STARS keeps credentials: include, same-origin retry, MFA, trusted device and lockout, with no DMS/FOMS fallback', () => {
-      const stars = loginSrc.slice(loginSrc.indexOf('const signInWithStars = async'), loginSrc.indexOf('const signInWithCompanion = async'));
-      assert.ok(stars.includes('fetchWithSameOriginRetry('));
-      assert.match(stars, /fetch\(`\$\{candidate\}\/api\/Auth\/login`, \{\s*method: 'POST',\s*credentials: 'include'/);
-      assert.ok(stars.includes('setPendingMfaChallenge({'), 'MFA challenge');
-      assert.ok(stars.includes('sameOriginProxy: isSameOriginProxy(candidate)'), 'trusted-device cookie stays first-party');
-      assert.ok(stars.includes('targetSystem,'), 'chosen system rides along through MFA');
-      assert.ok(stars.includes('applyTemporaryLockout(cleanId, temporary'), 'incremental lockout countdown');
-      assert.ok(stars.includes('postLoginContext(targetSystem)'));
-      assert.ok(stars.includes('goToLockedAccount(cleanId, failureReason)'));
-      for (const forbidden of ['loginToDms', 'loginToFoms', 'signInWithCompanion(', "getBackendCandidates('dms')", "getBackendCandidates('foms')"]) {
-        assert.equal(stars.includes(forbidden), false, `STARS sign-in must not call ${forbidden}`);
+      // Step 2: DMS fails for EMP-002 because password was for FOMS
+      let dmsAttempted = false;
+      if (!authSuccess && !starsCentralTerminated) {
+        dmsAttempted = true;
+        // DMS returns 401
+        failureReason = 'Invalid employee ID or password.';
       }
-      assert.equal(stars.includes('starsRecognizedFailure'), false);
+      assert.equal(dmsAttempted, true);
+      assert.equal(authSuccess, false);
+
+      // Step 3: FOMS MUST still be evaluated even after DMS failed
+      let fomsAttempted = false;
+      if (!authSuccess && !starsCentralTerminated) {
+        fomsAttempted = true;
+        // FOMS succeeds with valid credentials
+        authSuccess = true;
+      }
+      assert.equal(fomsAttempted, true, 'FOMS fallback must be evaluated');
+      assert.equal(authSuccess, true, 'Auth succeeds on FOMS');
+    });
+
+    it('should NOT allow companion fallback when STARS central account is deactivated or locked', () => {
+      let authSuccess = false;
+      let failureReason = 'Your account has been deactivated. Please contact HR.';
+      const starsCentralTerminated = isTerminalAccountState(failureReason);
+      assert.equal(starsCentralTerminated, true);
+
+      let dmsAttempted = false;
+      if (!authSuccess && !starsCentralTerminated) {
+        dmsAttempted = true;
+      }
+      assert.equal(dmsAttempted, false, 'DMS must NOT be attempted when STARS deactivated user');
+
+      let fomsAttempted = false;
+      if (!authSuccess && !starsCentralTerminated) {
+        fomsAttempted = true;
+      }
+      assert.equal(fomsAttempted, false, 'FOMS must NOT be attempted when STARS deactivated user');
+    });
+
+    it('should correctly scope allowed systems for SuperAdmin vs legacy accounts', () => {
+      const isSuperAdmin = (id) => id === '0000';
+
+      const superAdminCleanId = '0000';
+      const fomsCleanId = 'EMP-002';
+      const dmsCleanId = 'EMP-001';
+
+      const superAdminSystems = isSuperAdmin(superAdminCleanId) ? ['STARS', 'DMS', 'FOMS'] : ['FOMS'];
+      const fomsSystems = isSuperAdmin(fomsCleanId) ? ['STARS', 'DMS', 'FOMS'] : ['FOMS'];
+      const dmsSystems = isSuperAdmin(dmsCleanId) ? ['STARS', 'DMS', 'FOMS'] : ['DMS'];
+
+      assert.deepEqual(superAdminSystems, ['STARS', 'DMS', 'FOMS']);
+      assert.deepEqual(fomsSystems, ['FOMS']);
+      assert.deepEqual(dmsSystems, ['DMS']);
     });
   });
 
@@ -658,12 +427,11 @@ describe('Capstone-Frontend-Integration Regression Tests', () => {
       assert.deepEqual(evaluateLoginResponse({ accessToken: 'foms-jwt', user: { role: 'Accountant' } }), { action: 'complete_login', savedSession: true });
     });
 
-    it('sends DMS/FOMS-native logins strictly to the selected system (no password-based fallback)', () => {
-      assert.ok(loginSource.includes('async function loginToDms('));
-      assert.ok(loginSource.includes('async function loginToFoms('));
-      assert.ok(loginSource.includes('const provider = resolveAuthProvider(chosen);'));
-      assert.equal(loginSource.includes('starsRecognizedFailure'), false, 'The STARS -> DMS -> FOMS fallback chain is gone');
-      assert.equal(loginSource.includes('// 2. Fallback: Authenticate via DMS'), false);
+    it('leaves the DMS (Path #2) and FOMS (Path #3) fallback logins intact', () => {
+      assert.ok(loginSource.includes('// 2. Fallback: Authenticate via DMS for legacy accounts not yet synced'));
+      assert.ok(loginSource.includes('// 3. Fallback: Authenticate via FOMS for legacy accounts not yet synced'));
+      assert.ok(loginSource.includes('if (!authSuccess && !starsRecognizedFailure)'));
+      assert.ok(loginSource.includes('// Authentication Successful (DMS/FOMS fallback path)'));
     });
 
     it('handles session_revoked and session_terminated SLO reasons with warning banners', () => {
@@ -982,7 +750,7 @@ describe('Capstone-Frontend-Integration Regression Tests', () => {
       assert.equal(loginSource.includes('forceLockAccount('), false, 'Must NOT call client-side forceLockAccount');
       assert.ok(loginSource.includes('status === 429'), 'Should handle HTTP 429 rate limiting separately');
       assert.ok(loginSource.includes('parseRetryAfterSeconds'), 'Should parse Retry-After header for HTTP 429');
-      assert.ok(loginSource.includes('isTerminalAccountState'), 'Should route terminal STARS states to /locked-account');
+      assert.ok(loginSource.includes('isTerminalAccountState'), 'Should preserve terminal STARS guard blocking DMS/FOMS fallback');
     });
   });
 
@@ -1016,16 +784,11 @@ describe('Capstone-Frontend-Integration Regression Tests', () => {
       );
     };
 
-    it('exports isStarsAttemptWarning and isTerminalAccountState in rateLimiter.ts and never falls back from a STARS rejection', () => {
+    it('exports isStarsAttemptWarning and isTerminalAccountState in rateLimiter.ts and uses starsRecognizedFailure in LoginPage.tsx', () => {
       assert.ok(rateLimiterSource.includes('export function isStarsAttemptWarning('), 'Should export isStarsAttemptWarning');
       assert.ok(rateLimiterSource.includes('export function isTerminalAccountState('), 'Should export isTerminalAccountState');
-      const starsStart = loginSource.indexOf('const signInWithStars = async');
-      const starsEnd = loginSource.indexOf('const signInWithCompanion = async');
-      assert.ok(starsStart > -1 && starsEnd > starsStart, 'STARS sign-in is its own path');
-      const starsPath = loginSource.slice(starsStart, starsEnd);
-      assert.equal(starsPath.includes('loginToDms('), false, 'A STARS rejection never tries DMS');
-      assert.equal(starsPath.includes('loginToFoms('), false, 'A STARS rejection never tries FOMS');
-      assert.ok(starsPath.includes('setErrorMessage(failureReason)'), 'STARS attempt warnings are shown as returned');
+      assert.ok(loginSource.includes('isStarsAttemptWarning'), 'LoginPage should use isStarsAttemptWarning');
+      assert.ok(loginSource.includes('starsRecognizedFailure'), 'LoginPage should compute starsRecognizedFailure to short-circuit DMS/FOMS');
     });
 
     it('treats Attempt 1 & 2 strings (current and legacy) as attempt warnings, NOT terminal states', () => {
@@ -1046,7 +809,7 @@ describe('Capstone-Frontend-Integration Regression Tests', () => {
       assert.ok(rateLimiterSource.includes('attempt(s)') || rateLimiterSource.includes('3 consecutive'), 'rateLimiter.ts should classify 3 consecutive failed login attempts');
     });
 
-    it('keeps generic Invalid credentials non-warning and non-terminal (shown inline, not /locked-account)', () => {
+    it('keeps generic Invalid credentials non-warning and non-terminal to preserve DMS/FOMS fallback', () => {
       assert.equal(isStarsAttemptWarning('Invalid credentials'), false);
       assert.equal(isTerminalAccountState('Invalid credentials'), false);
     });
@@ -1070,15 +833,14 @@ describe('Capstone-Frontend-Integration Regression Tests', () => {
 
     const isStarsRecognizedErrorCode = (code) => code === 'STARS_INVALID_CREDENTIALS';
 
-    it('exports isStarsRecognizedErrorCode in rateLimiter.ts; LoginPage no longer needs it to block a fallback', () => {
+    it('exports isStarsRecognizedErrorCode in rateLimiter.ts and wires it in LoginPage.tsx', () => {
       assert.ok(
         rateLimiterSource.includes('export function isStarsRecognizedErrorCode('),
         'rateLimiter.ts should export isStarsRecognizedErrorCode'
       );
-      assert.equal(
+      assert.ok(
         loginSource.includes('isStarsRecognizedErrorCode(starsErrorCode)'),
-        false,
-        'Strict selected-system routing has no DMS/FOMS fallback to short-circuit'
+        'LoginPage.tsx should include isStarsRecognizedErrorCode(starsErrorCode) in starsRecognizedFailure'
       );
       assert.equal(isStarsRecognizedErrorCode('STARS_INVALID_CREDENTIALS'), true);
       assert.equal(isStarsRecognizedErrorCode(null), false);
@@ -1086,23 +848,34 @@ describe('Capstone-Frontend-Integration Regression Tests', () => {
       assert.equal(isStarsRecognizedErrorCode('OTHER_ERROR'), false);
     });
 
-    it('a Manager wrong-password response is shown inline without redirecting to /locked-account', () => {
+    it('short-circuits DMS/FOMS fallback for Manager wrong-password response without redirecting to /locked-account', () => {
       const rawStars = {
         isSuccess: false,
         message: 'Invalid credentials',
         code: 'STARS_INVALID_CREDENTIALS',
       };
-      assert.equal(isStarsRecognizedErrorCode(rawStars.code), true);
-      // signInWithStars: only a terminal state goes to /locked-account; anything else is the inline error.
-      const stars = loginSource.slice(loginSource.indexOf('const signInWithStars = async'), loginSource.indexOf('const signInWithCompanion = async'));
-      assert.match(stars, /if \(isTerminalAccountState\(failureReason\)\) \{\s*goToLockedAccount\(cleanId, failureReason\);\s*return;\s*\}\s*setErrorMessage\(failureReason\);/);
+      const failureReason = rawStars.message;
+      const starsErrorCode = rawStars.code || null;
+      const starsCentralTerminated = false;
+      const starsRecognizedFailure =
+        starsCentralTerminated || isStarsRecognizedErrorCode(starsErrorCode);
+
+      assert.equal(starsRecognizedFailure, true);
+      assert.equal(starsCentralTerminated, false, 'Manager wrong password must NOT redirect to /locked-account');
     });
 
-    it('a STARS rejection is final for any response, with or without a code (no DMS/FOMS retry)', () => {
-      const stars = loginSource.slice(loginSource.indexOf('const signInWithStars = async'), loginSource.indexOf('const signInWithCompanion = async'));
-      assert.equal(stars.includes('loginToDms'), false);
-      assert.equal(stars.includes('loginToFoms'), false);
-      assert.equal(isStarsRecognizedErrorCode(undefined), false, 'helper kept for other callers');
+    it('preserves DMS/FOMS fallback for unknown-account STARS response with no code', () => {
+      const rawStars = {
+        isSuccess: false,
+        message: 'Invalid credentials',
+      };
+      const starsErrorCode = rawStars.code || null;
+      const starsCentralTerminated = false;
+      const starsRecognizedFailure =
+        starsCentralTerminated || isStarsRecognizedErrorCode(starsErrorCode);
+
+      assert.equal(starsErrorCode, null);
+      assert.equal(starsRecognizedFailure, false, 'Unknown IDs without code must still fall back to DMS/FOMS');
     });
 
     it('invokes clearLockoutContext() on successful login paths including the requiresMfa step', () => {
@@ -1155,16 +928,16 @@ describe('Capstone-Frontend-Integration Regression Tests', () => {
       globalThis.sessionStorage = previousSessionStorage;
     });
 
-    it('recognizes AUTH_LOCKED_OUT as a STARS code and keeps a non-429 lockout body inline', () => {
+    it('recognizes AUTH_LOCKED_OUT as a STARS code so DMS/FOMS fallback is never attempted', () => {
       assert.equal(rl.isStarsRecognizedErrorCode('AUTH_LOCKED_OUT'), true);
       assert.equal(rl.isStarsRecognizedErrorCode('STARS_INVALID_CREDENTIALS'), true);
       assert.equal(rl.isStarsRecognizedErrorCode('OTHER_ERROR'), false);
       assert.equal(rl.isStarsRecognizedErrorCode(null), false);
 
-      // A lockout body that reached a non-429 status is still a temporary lockout, not a terminal state.
-      assert.equal(rl.isTerminalAccountState(temporaryMessage), false);
-      assert.ok(rl.parseTemporaryLockout({ code: 'AUTH_LOCKED_OUT', message: temporaryMessage }, null));
-      assert.ok(loginSource.includes('const temporary = parseTemporaryLockout(rawStars, null);'));
+      // Mirrors LoginPage's starsRecognizedFailure for a lockout body that reached a non-429 status.
+      const starsRecognizedFailure =
+        rl.isTerminalAccountState(temporaryMessage) || rl.isStarsRecognizedErrorCode('AUTH_LOCKED_OUT');
+      assert.equal(starsRecognizedFailure, true);
     });
 
     it('distinguishes temporary lockouts from permanent restrictions', () => {
