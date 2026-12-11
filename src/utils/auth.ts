@@ -74,13 +74,23 @@ export function isSuperAdmin(id: string | null | undefined): boolean {
 }
 
 /**
- * Normalizes an employee ID by stripping standard prefixes and canonicalizing superadmin to '0000'.
+ * Canonicalizes an employee ID for comparison: trimmed and uppercased, with superadmin mapped to
+ * '0000'. The prefix is kept, so EMP-001, MGR-001 and a legacy 001 stay different accounts.
  */
 export function normalizeEmployeeId(id: string | null | undefined): string {
   if (!id) return '';
   if (isSuperAdmin(id)) return '0000';
-  return id.trim().toUpperCase().replace(/^EMP-/, '');
+  return id.trim().toUpperCase();
 }
+
+export type SystemKey = 'STARS' | 'DMS' | 'FOMS';
+
+/** Full system names shown on the Unified Login system selector, in canonical order. */
+export const SYSTEM_DISPLAY_NAMES: Readonly<Record<SystemKey, string>> = {
+  STARS: 'Speedex Tasks Allocation and Review System',
+  DMS: 'Delivery Management System',
+  FOMS: 'Financial Operations Management System',
+};
 
 /**
  * Safely parses claims payload from a JWT token (handles Base64URL and UTF-8 characters).

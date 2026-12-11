@@ -731,6 +731,39 @@
   color: #DC2626;
 }
 
+/* Identifier-first system selector */
+.login-field-hint {
+  margin: 6px 0 0;
+  font-size: 0.76rem;
+  line-height: 1.4;
+  color: #64748B;
+}
+
+.login-system-select {
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+  padding-right: 38px;
+  text-overflow: ellipsis;
+}
+
+.login-system-select:disabled {
+  cursor: not-allowed;
+}
+
+.login-system-chevron {
+  position: absolute;
+  right: 13px;
+  display: flex;
+  align-items: center;
+  color: #64748B;
+  pointer-events: none;
+}
+
+.login-page--hero .login-system-wrapper:focus-within .login-system-chevron {
+  color: #00776D;
+}
+
 .login-page--hero .field-wrapper {
   background: #FFFFFF;
   border: 1px solid #CBD5E1;

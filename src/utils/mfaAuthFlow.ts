@@ -40,10 +40,18 @@ export const MFA_TERMINAL_CODES = new Set([
   'MFA_CHALLENGE_CANCELLED',
 ]);
 
+export type TargetSystem = 'stars' | 'dms' | 'foms';
+
 export interface PostLoginContext {
   navigate: NavigateFunction;
   startTransition: (callback: () => void) => void;
   rememberMe: boolean;
+  /**
+   * System picked on the Unified Login. When the account is allowed into it, only that system's
+   * companion token is fetched and the user lands there directly (skipping /portal). The session
+   * keeps every allowed system, so /portal still lists them all on return.
+   */
+  targetSystem?: TargetSystem;
 }
 
 export type MfaMethod = 'totp' | 'email';
@@ -72,6 +80,20 @@ export interface PendingMfaChallenge {
   password: string;
   /** Date.now() when the challenge was issued, to derive live countdowns. */
   issuedAtMs: number;
+  /** System picked on the Unified Login, applied after verification. */
+  targetSystem?: TargetSystem;
+}
+
+/** The target system when the account may enter it, else undefined (falls back to normal routing). */
+export function resolveAllowedTarget(
+  targetSystem: TargetSystem | undefined,
+  allowedSystems: string[] | undefined,
+  cleanId: string
+): TargetSystem | undefined {
+  if (!targetSystem) return undefined;
+  if (isSuperAdmin(cleanId)) return targetSystem;
+  const allowed = (allowedSystems || []).map((s) => s.trim().toUpperCase());
+  return allowed.includes(targetSystem.toUpperCase()) ? targetSystem : undefined;
 }
 
 /** Same-origin STARS proxy prefix; the only route where the first-party trusted-device cookie persists. */
@@ -196,6 +218,13 @@ export function finalizeAuthenticatedSession(
     startTransition(() => {
       navigate(`/privacy-notice?employeeId=${encodeURIComponent(cleanId)}`);
     });
+    return;
+  }
+
+  // System picked at login: enter it directly. allowedSystems is saved intact for /portal.
+  const target = resolveAllowedTarget(ctx.targetSystem, sessionPayload.allowedSystems, cleanId);
+  if (target) {
+    redirectToSubsystem(target, sessionPayload);
     return;
   }
 
@@ -434,16 +463,22 @@ export async function completeStarsLogin(
     return null;
   };
 
-  // Companion Authentication: Execute authorized DMS/FOMS auth concurrently with bounded timeout
+  // Companion Authentication: Execute authorized DMS/FOMS auth concurrently with bounded timeout.
+  // With a system picked at login, only that system's token is needed now; DMS/FOMS exchange the
+  // STARS token through sso-exchange if the user later switches systems from /portal.
+  const target = resolveAllowedTarget(ctx.targetSystem, allowedList, cleanId);
+  const needsCompanion = (system: 'DMS' | 'FOMS') =>
+    allowedList.includes(system) && (!target || target === system.toLowerCase());
+
   const companionTasks: Array<Promise<void>> = [];
-  if (allowedList.includes('DMS')) {
+  if (needsCompanion('DMS')) {
     companionTasks.push(
       authenticateCompanionDms().then((res) => {
         if (res) systemTokens.dms = res;
       })
     );
   }
-  if (allowedList.includes('FOMS')) {
+  if (needsCompanion('FOMS')) {
     companionTasks.push(
       authenticateCompanionFoms().then((res) => {
         if (res) systemTokens.foms = res;
