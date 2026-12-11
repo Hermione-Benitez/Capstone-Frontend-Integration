@@ -427,11 +427,12 @@ describe('Capstone-Frontend-Integration Regression Tests', () => {
       assert.deepEqual(evaluateLoginResponse({ accessToken: 'foms-jwt', user: { role: 'Accountant' } }), { action: 'complete_login', savedSession: true });
     });
 
-    it('leaves the DMS (Path #2) and FOMS (Path #3) fallback logins intact', () => {
-      assert.ok(loginSource.includes('// 2. Fallback: Authenticate via DMS for legacy accounts not yet synced'));
-      assert.ok(loginSource.includes('// 3. Fallback: Authenticate via FOMS for legacy accounts not yet synced'));
-      assert.ok(loginSource.includes('if (!authSuccess && !starsRecognizedFailure)'));
-      assert.ok(loginSource.includes('// Authentication Successful (DMS/FOMS fallback path)'));
+    it('sends DMS/FOMS-native logins strictly to the selected system (no password-based fallback)', () => {
+      assert.ok(loginSource.includes('async function loginToDms('));
+      assert.ok(loginSource.includes('async function loginToFoms('));
+      assert.ok(loginSource.includes('const provider = resolveAuthProvider(chosen);'));
+      assert.equal(loginSource.includes('starsRecognizedFailure'), false, 'The STARS -> DMS -> FOMS fallback chain is gone');
+      assert.equal(loginSource.includes('// 2. Fallback: Authenticate via DMS'), false);
     });
 
     it('handles session_revoked and session_terminated SLO reasons with warning banners', () => {
@@ -784,11 +785,16 @@ describe('Capstone-Frontend-Integration Regression Tests', () => {
       );
     };
 
-    it('exports isStarsAttemptWarning and isTerminalAccountState in rateLimiter.ts and uses starsRecognizedFailure in LoginPage.tsx', () => {
+    it('exports isStarsAttemptWarning and isTerminalAccountState in rateLimiter.ts and never falls back from a STARS rejection', () => {
       assert.ok(rateLimiterSource.includes('export function isStarsAttemptWarning('), 'Should export isStarsAttemptWarning');
       assert.ok(rateLimiterSource.includes('export function isTerminalAccountState('), 'Should export isTerminalAccountState');
-      assert.ok(loginSource.includes('isStarsAttemptWarning'), 'LoginPage should use isStarsAttemptWarning');
-      assert.ok(loginSource.includes('starsRecognizedFailure'), 'LoginPage should compute starsRecognizedFailure to short-circuit DMS/FOMS');
+      const starsStart = loginSource.indexOf('const signInWithStars = async');
+      const starsEnd = loginSource.indexOf('const signInWithCompanion = async');
+      assert.ok(starsStart > -1 && starsEnd > starsStart, 'STARS sign-in is its own path');
+      const starsPath = loginSource.slice(starsStart, starsEnd);
+      assert.equal(starsPath.includes('loginToDms('), false, 'A STARS rejection never tries DMS');
+      assert.equal(starsPath.includes('loginToFoms('), false, 'A STARS rejection never tries FOMS');
+      assert.ok(starsPath.includes('setErrorMessage(failureReason)'), 'STARS attempt warnings are shown as returned');
     });
 
     it('treats Attempt 1 & 2 strings (current and legacy) as attempt warnings, NOT terminal states', () => {
@@ -833,14 +839,15 @@ describe('Capstone-Frontend-Integration Regression Tests', () => {
 
     const isStarsRecognizedErrorCode = (code) => code === 'STARS_INVALID_CREDENTIALS';
 
-    it('exports isStarsRecognizedErrorCode in rateLimiter.ts and wires it in LoginPage.tsx', () => {
+    it('exports isStarsRecognizedErrorCode in rateLimiter.ts; LoginPage no longer needs it to block a fallback', () => {
       assert.ok(
         rateLimiterSource.includes('export function isStarsRecognizedErrorCode('),
         'rateLimiter.ts should export isStarsRecognizedErrorCode'
       );
-      assert.ok(
+      assert.equal(
         loginSource.includes('isStarsRecognizedErrorCode(starsErrorCode)'),
-        'LoginPage.tsx should include isStarsRecognizedErrorCode(starsErrorCode) in starsRecognizedFailure'
+        false,
+        'Strict selected-system routing has no DMS/FOMS fallback to short-circuit'
       );
       assert.equal(isStarsRecognizedErrorCode('STARS_INVALID_CREDENTIALS'), true);
       assert.equal(isStarsRecognizedErrorCode(null), false);
