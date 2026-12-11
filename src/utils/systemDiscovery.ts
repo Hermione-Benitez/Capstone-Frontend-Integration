@@ -100,7 +100,8 @@ export function clearSystemDiscoveryCache(): void {
 
 /**
  * Asks STARS which systems hold the identifier. Tries the same-origin proxy first, then the direct
- * URL on a network error or 5xx. Never throws except on abort; failures return `degraded: true`.
+ * URL on a network error, 404/405 or 5xx. Only a 400 means "no systems". Never throws except on
+ * abort; failures return `degraded: true`.
  */
 export async function discoverSystemsForIdentifier(
   identifier: string,
@@ -125,9 +126,12 @@ export async function discoverSystemsForIdentifier(
         body: JSON.stringify({ identifier: normalized }),
         signal: timeoutController.signal,
       });
-      if (res.status >= 500) continue;
       if (res.status === 429) return { systems: [], degraded: true };
-      if (!res.ok) return { systems: [], degraded: false };
+      // 400 is STARS rejecting the identifier itself: no system holds it.
+      if (res.status === 400) return { systems: [], degraded: false };
+      // 404/405 (endpoint not deployed on this backend yet, e.g. mid-deploy) or 5xx: the answer is
+      // unknown, not "no systems". Try the next candidate, then fall back to offering all systems.
+      if (!res.ok) continue;
 
       const body = await res.json().catch(() => null);
       const data = body?.data ?? body;

@@ -377,6 +377,38 @@ describe('Capstone-Frontend-Integration Regression Tests', () => {
       assert.equal(fetchCalls.length, 2);
     });
 
+    it('a 404 (endpoint not deployed yet) is degraded, not "no systems": all 3 are offered and nothing is cached', async () => {
+      fetchImpl = async () => new Response(null, { status: 404 });
+      const result = await sd.discoverSystemsForIdentifier('EMP-011');
+
+      assert.equal(result.degraded, true);
+      assert.deepEqual(urls(), ['/api/stars/api/Auth/discover-systems', 'https://stars.test/api/Auth/discover-systems']);
+      const selection = sd.resolveInitialSystemSelection(result);
+      assert.deepEqual(selection.options.map((o) => o.key), ['STARS', 'DMS', 'FOMS']);
+      assert.equal(selection.isFallback, true);
+
+      fetchCalls = [];
+      await sd.discoverSystemsForIdentifier('EMP-011');
+      assert.equal(fetchCalls.length, 2, 'retried on the next lookup once the endpoint is back');
+    });
+
+    it('a 404 from the proxy falls over to the direct STARS URL', async () => {
+      fetchImpl = async (url) =>
+        url.startsWith('/api/stars') ? new Response(null, { status: 404 }) : json(200, { isSuccess: true, data: { systems: [sys('DMS')], degraded: false } });
+      const result = await sd.discoverSystemsForIdentifier('EMP-012');
+
+      assert.deepEqual(result.systems.map((s) => s.key), ['DMS']);
+      assert.equal(result.degraded, false);
+    });
+
+    it('only a 400 (identifier rejected by STARS) means no systems, without trying another URL', async () => {
+      fetchImpl = async () => json(400, { isSuccess: false, message: 'Identifier is required.' });
+      const result = await sd.discoverSystemsForIdentifier('EMP-013');
+
+      assert.deepEqual(result, { systems: [], degraded: false });
+      assert.equal(fetchCalls.length, 1);
+    });
+
     it('caches successful lookups for 30 s per normalized ID, but never degraded ones', async () => {
       discoveryReturns([sys('STARS')]);
       await sd.discoverSystemsForIdentifier('emp-008');
