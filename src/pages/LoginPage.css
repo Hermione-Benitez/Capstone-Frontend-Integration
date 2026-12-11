@@ -23,7 +23,7 @@
 /* ── SPEEDEX TOP HEADER ── */
 .speedex-system-header {
   width: 100%;
-  height: 64px;
+  height: 66px;
   background: #0B1437;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   display: flex;
@@ -32,7 +32,7 @@
   position: sticky;
   top: 0;
   z-index: 1000;
-  box-shadow: 0 2px 14px rgba(0, 0, 0, 0.16);
+  box-shadow: 0 2px 12px rgba(11, 20, 55, 0.18);
   flex-shrink: 0;
 }
 
@@ -77,21 +77,22 @@
   align-items: center;
   gap: 7px;
   color: #ffffff;
-  font-weight: 500;
+  font-weight: 600;
   font-size: 13px;
   text-decoration: none;
-  padding: 6px 14px;
-  border-radius: 6px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 8px;
   background: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(255, 255, 255, 0.16);
-  transition: all 0.2s ease;
+  transition: background-color 0.16s ease, border-color 0.16s ease;
   cursor: pointer;
 }
 
 .speedex-nav-link-public:hover,
 .speedex-nav-link:hover {
-  background: rgba(255, 255, 255, 0.16);
-  border-color: rgba(255, 255, 255, 0.35);
+  background: rgba(0, 169, 157, 0.2);
+  border-color: rgba(0, 169, 157, 0.45);
   color: #ffffff;
 }
 
@@ -332,15 +333,15 @@
   border-radius: 2px;
 }
 
-/* ── SUBMIT BUTTON (Speedex Solid Teal) ── */
+/* ── SUBMIT BUTTON (Speedex DMS Primary Teal #00776D) ── */
 .submit-btn {
   width: 100%;
   margin-top: 4px;
-  padding: 10px 18px;
+  padding: 11px 18px;
   border-radius: 8px;
-  background: #00A99D;
+  background: #00776D;
   color: #ffffff;
-  border: none;
+  border: 1px solid #00776D;
   font-size: 0.91rem;
   font-weight: 600;
   cursor: pointer;
@@ -348,15 +349,16 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  transition: background 0.2s ease, transform 0.15s ease, box-shadow 0.2s ease;
-  box-shadow: 0 4px 14px rgba(0, 169, 157, 0.28);
+  transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.12s ease, box-shadow 0.16s ease;
+  box-shadow: 0 2px 8px rgba(0, 119, 109, 0.24);
   font-family: inherit;
 }
 
 .submit-btn:hover:not(:disabled) {
-  background: #009189;
+  background: #006A61;
+  border-color: #006A61;
   transform: translateY(-1px);
-  box-shadow: 0 6px 18px rgba(0, 169, 157, 0.38);
+  box-shadow: 0 6px 16px rgba(0, 119, 109, 0.32);
 }
 
 .submit-btn:disabled {
@@ -581,13 +583,12 @@
 }
 
 /* ================================================================
-   LOGIN HERO — Full-bleed split layout (Login page only)
-   Scoped under .login-page--hero so Onboarding / Forgot Password,
+   LOGIN HERO — Original Split Layout Polished with DMS Design Tokens
+   Scoped under .login-page--hero so Onboarding / PrivacyNotice,
    which share the base classes above, remain untouched.
-   Uses Speedex OneUI tokens from global.css.
    ================================================================ */
 .login-page--hero {
-  background: var(--s0, #FFFFFF);
+  background: #F4F7FC;
 }
 
 .login-page--hero .login-page-main.login-hero {
@@ -598,12 +599,13 @@
   max-width: none;
   margin: 0;
   padding: 0;
-  height: calc(100vh - 64px);
-  min-height: calc(100vh - 64px);
+  height: calc(100vh - 66px);
+  min-height: calc(100vh - 66px);
   overflow: hidden;
+  background: #F4F7FC;
 }
 
-/* ── LEFT: FORM PANEL ── */
+/* ── LEFT: FORM PANEL (Seamless DMS canvas matching curved visual edge) ── */
 .login-hero-form-panel {
   position: relative;
   flex: 0 0 46%;
@@ -612,21 +614,19 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: clamp(32px, 5vh, 64px) clamp(28px, 4vw, 64px) clamp(48px, 7vh, 84px);
+  padding: clamp(28px, 4.5vh, 56px) clamp(28px, 4vw, 60px) clamp(44px, 6.5vh, 76px);
   overflow: hidden;
-  background:
-    radial-gradient(ellipse 80% 60% at 0% 0%, var(--s2, #F0F4FF) 0%, transparent 70%),
-    linear-gradient(180deg, var(--s1, #F7F9FF) 0%, var(--s0, #FFFFFF) 55%, var(--s2, #F0F4FF) 100%);
+  background: #F4F7FC;
 }
 
-/* Faint dotted world-map texture */
+/* Faint dotted texture */
 .login-hero-worldmap {
   position: absolute;
   inset: 0;
-  background-image: radial-gradient(rgba(27, 37, 75, 0.09) 1.2px, transparent 1.4px);
-  background-size: 14px 14px;
-  -webkit-mask-image: radial-gradient(ellipse 55% 45% at 22% 38%, #000 0%, rgba(0, 0, 0, 0.55) 45%, transparent 75%);
-  mask-image: radial-gradient(ellipse 55% 45% at 22% 38%, #000 0%, rgba(0, 0, 0, 0.55) 45%, transparent 75%);
+  background-image: radial-gradient(rgba(11, 20, 55, 0.085) 1.2px, transparent 1.4px);
+  background-size: 16px 16px;
+  -webkit-mask-image: radial-gradient(ellipse 55% 45% at 22% 38%, #000 0%, rgba(0, 0, 0, 0.5) 45%, transparent 75%);
+  mask-image: radial-gradient(ellipse 55% 45% at 22% 38%, #000 0%, rgba(0, 0, 0, 0.5) 45%, transparent 75%);
   pointer-events: none;
 }
 
@@ -637,8 +637,8 @@
   left: 8%;
   width: min(58%, 360px);
   height: auto;
-  color: var(--navy, #1B254B);
-  opacity: 0.2;
+  color: #0B1437;
+  opacity: 0.18;
   pointer-events: none;
 }
 
@@ -646,32 +646,32 @@
   position: absolute;
   top: clamp(8px, 1.8vh, 18px);
   left: calc(8% + min(58%, 360px) - 18px);
-  width: 26px;
-  height: 26px;
-  color: var(--navy, #1B254B);
-  opacity: 0.55;
+  width: 24px;
+  height: 24px;
+  color: #00776D;
+  opacity: 0.7;
   transform: rotate(-12deg);
   pointer-events: none;
 }
 
-/* Bottom wave swoosh */
+/* Bottom wave swoosh harmonized to DMS palette */
 .login-hero-wave {
   position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
   width: 100%;
-  height: clamp(70px, 14vh, 130px);
+  height: clamp(64px, 12vh, 114px);
   pointer-events: none;
 }
 
 .login-hero-wave .wave-back {
-  fill: var(--teal-bg, rgba(0, 169, 157, 0.08));
+  fill: rgba(0, 119, 109, 0.12);
 }
 
 .login-hero-wave .wave-front {
-  fill: var(--navy, #1B254B);
-  opacity: 0.92;
+  fill: #0B1437;
+  opacity: 0.96;
 }
 
 /* Form column */
@@ -680,100 +680,101 @@
   z-index: 3;
   flex: 0 1 auto;
   width: 100%;
-  max-width: 400px;
+  max-width: 404px;
   padding: 0;
   background: transparent;
 }
 
 .login-page--hero .card-header {
-  margin-bottom: clamp(16px, 2.6vh, 24px);
+  margin-bottom: clamp(16px, 2.4vh, 22px);
 }
 
 .login-page--hero .login-hero-title,
 .login-page--hero .card-title {
   font-family: var(--fh, 'Montserrat', sans-serif);
-  font-size: clamp(1.75rem, 2.4vw, 2.25rem);
+  font-size: clamp(1.75rem, 2.3vw, 2.2rem);
   font-weight: 800;
-  color: var(--sidebar-bg, #0B1437);
-  letter-spacing: -0.03em;
+  color: #0B1437;
+  letter-spacing: -0.028em;
   margin-bottom: 8px;
 }
 
 .login-hero-title-accent {
-  color: var(--teal, #00A99D);
+  color: #00776D;
 }
 
 .login-page--hero .login-hero-subtitle {
   max-width: 360px;
   font-size: 0.88rem;
-  color: var(--tt, #6B7280);
+  color: #475569;
+  line-height: 1.5;
 }
 
 .login-page--hero .login-hero-subtitle strong {
-  color: var(--tp, #0F172A);
+  color: #0B1437;
   font-weight: 700;
 }
 
-/* Fields */
+/* Fields — Crisp DMS Input Standard */
 .login-page--hero .field-group {
   margin-bottom: 14px;
 }
 
 .login-page--hero .field-label {
-  font-size: 0.82rem;
+  font-size: 0.81rem;
   font-weight: 600;
-  color: var(--tp, #0F172A);
+  color: #334155;
   margin-bottom: 6px;
 }
 
 .login-req-star {
-  color: var(--err, #DC2626);
+  color: #DC2626;
 }
 
 .login-page--hero .field-wrapper {
-  background: var(--s0, #FFFFFF);
-  border: 1.5px solid var(--border, #E2E8F0);
-  border-radius: var(--r-sm, 8px);
-  box-shadow: var(--sh1, 0 1px 3px rgba(15, 23, 42, 0.04));
-  transition: border-color var(--mt-std, 200ms) var(--ease-std, ease),
-              box-shadow var(--mt-std, 200ms) var(--ease-std, ease);
+  background: #FFFFFF;
+  border: 1px solid #CBD5E1;
+  border-radius: 8px;
+  box-shadow: 0 1px 2px rgba(11, 20, 55, 0.04);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
 }
 
 .login-page--hero .field-wrapper:hover {
-  border-color: var(--border-h, #CBD5E1);
+  border-color: #94A3B8;
 }
 
 .login-page--hero .field-wrapper:focus-within {
-  border-color: var(--teal, #00A99D);
-  box-shadow: 0 0 0 3px var(--teal-ring, rgba(0, 169, 157, 0.18));
+  border-color: #00776D;
+  box-shadow: 0 0 0 3px rgba(0, 119, 109, 0.14);
 }
 
 .login-page--hero .field-icon {
-  left: 14px;
-  color: var(--tm, #9CA3AF);
+  left: 13px;
+  color: #64748B;
 }
 
 .login-page--hero .field-wrapper:focus-within .field-icon {
-  color: var(--teal, #00A99D);
+  color: #00776D;
 }
 
 .login-page--hero .field-input {
-  padding: 11px 42px 11px 42px;
+  height: 43px;
+  padding: 0 42px 0 40px;
   font-size: 0.9rem;
-  color: var(--tp, #0F172A);
+  color: #0F172A;
 }
 
 .login-page--hero .field-input::placeholder {
-  color: var(--tm, #9CA3AF);
+  color: #94A3B8;
 }
 
 .login-page--hero .toggle-pw {
   right: 10px;
-  color: var(--tm, #9CA3AF);
+  color: #64748B;
 }
 
 .login-page--hero .toggle-pw:hover {
-  color: var(--ts, #374151);
+  color: #0B1437;
 }
 
 /* Options row */
@@ -782,47 +783,51 @@
 }
 
 .login-page--hero .remember-me-label {
-  color: var(--ts, #374151);
+  color: #334155;
   font-size: 0.84rem;
 }
 
 .login-page--hero .remember-me-checkbox {
-  width: 16px;
-  height: 16px;
-  accent-color: var(--navy, #1B254B);
+  width: 15px;
+  height: 15px;
+  accent-color: #00776D;
 }
 
 .login-page--hero .forgot-password-link {
-  color: var(--navy, #1B254B);
+  color: #00776D;
   font-size: 0.84rem;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .login-page--hero .forgot-password-link:hover {
-  color: var(--teal-dark, #007A72);
+  color: #006A61;
 }
 
-/* Primary button — Speedex navy */
+/* Primary button — Unified Speedex DMS Primary Teal (#00776D) */
 .login-page--hero .login-hero-submit,
 .login-page--hero .submit-btn {
+  height: 44px;
   margin-top: 0;
-  padding: 13px 18px;
-  border-radius: var(--r-sm, 8px);
-  background: var(--navy, #1B254B);
-  font-size: 0.95rem;
-  font-weight: 700;
-  box-shadow: 0 8px 20px -6px rgba(27, 37, 75, 0.45);
+  padding: 0 18px;
+  border-radius: 8px;
+  background: #00776D;
+  border: 1px solid #00776D;
+  color: #FFFFFF;
+  font-size: 0.94rem;
+  font-weight: 600;
+  box-shadow: 0 4px 12px rgba(0, 119, 109, 0.24);
 }
 
 .login-page--hero .login-hero-submit:hover:not(:disabled),
 .login-page--hero .submit-btn:hover:not(:disabled) {
-  background: var(--navy-hover, #232E5C);
-  box-shadow: 0 12px 24px -8px rgba(27, 37, 75, 0.55);
+  background: #006A61;
+  border-color: #006A61;
+  box-shadow: 0 8px 18px rgba(0, 119, 109, 0.32);
 }
 
 .login-page--hero .login-hero-submit svg:last-child,
 .login-page--hero .submit-btn svg:last-child {
-  transition: transform var(--mt-std, 200ms) var(--ease-std, ease);
+  transition: transform 0.18s ease;
 }
 
 .login-page--hero .login-hero-submit:hover:not(:disabled) svg:last-child,
@@ -830,27 +835,27 @@
   transform: translateX(3px);
 }
 
-/* Legal notice with side rules */
+/* Legal notice with subtle hairline divider */
 .login-legal-divider {
-  margin: 20px 0 0;
+  margin: 18px 0 0;
   height: 1px;
-  background: linear-gradient(90deg, transparent, var(--border, #E2E8F0) 15%, var(--border, #E2E8F0) 85%, transparent);
+  background: linear-gradient(90deg, transparent, #CBD5E1 18%, #CBD5E1 82%, transparent);
 }
 
 .login-page--hero .login-legal-notice {
   margin-top: 12px;
   font-size: 0.78rem;
-  color: var(--tt, #6B7280);
+  color: #64748B;
 }
 
 .login-page--hero .legal-notice-btn {
   font-size: 0.78rem;
-  color: var(--navy, #1B254B);
-  font-weight: 700;
+  color: #00776D;
+  font-weight: 600;
 }
 
 .login-page--hero .legal-notice-btn:hover {
-  color: var(--teal-dark, #007A72);
+  color: #006A61;
 }
 
 .login-page--hero .login-footer {
@@ -861,20 +866,19 @@
 
 .login-page--hero .login-footer-copy {
   font-size: 0.74rem;
-  color: var(--tm, #9CA3AF);
+  color: #94A3B8;
 }
 
 .login-page--hero .login-footer-company {
-  color: var(--tt, #6B7280);
+  color: #64748B;
 }
 
-/* ── RIGHT: ILLUSTRATION ── */
+/* ── RIGHT: PRESERVED SPEEDEX TEAM ILLUSTRATION WITH SEAMLESS CURVE ── */
 .login-page--hero .login-card-visual.login-hero-visual {
   flex: 1 1 auto;
   position: relative;
   margin-left: -4%;
-  background: var(--sidebar-bg, #0B1437);
-  /* Large convex curve on the left edge, like the reference */
+  background: #0B1437;
   clip-path: ellipse(100% 92% at 100% 50%);
   z-index: 2;
 }
@@ -886,7 +890,7 @@
 .login-hero-visual-tint {
   position: absolute;
   inset: 0;
-  background: linear-gradient(90deg, rgba(11, 20, 55, 0.18) 0%, transparent 28%);
+  background: linear-gradient(90deg, rgba(11, 20, 55, 0.16) 0%, transparent 26%);
   pointer-events: none;
 }
 
@@ -894,18 +898,29 @@
   position: absolute;
   right: 0;
   bottom: 0;
-  width: 46%;
-  height: clamp(60px, 12vh, 110px);
-  fill: var(--navy, #1B254B);
-  opacity: 0.9;
+  width: 44%;
+  height: clamp(56px, 11vh, 100px);
+  fill: #0B1437;
+  opacity: 0.94;
   pointer-events: none;
   z-index: 2;
 }
 
 .login-page--hero .login-visual-credit {
   bottom: 12px;
-  right: 16px;
+  right: 18px;
   z-index: 4;
+  padding: 0;
+  font-size: 0.7rem;
+  font-weight: 500;
+  letter-spacing: 0.025em;
+  color: rgba(255, 255, 255, 0.72);
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 @media (max-width: 1100px) {
@@ -919,29 +934,42 @@
 @media (max-width: 860px) {
   .login-page--hero .login-page-main.login-hero {
     height: auto;
+    min-height: calc(100vh - 66px);
     overflow: visible;
   }
   .login-hero-form-panel {
     flex: 1 1 100%;
     max-width: 100%;
     min-width: 0;
-    padding: 36px 20px 110px;
+    padding: 32px 16px 88px;
   }
   .login-page--hero .login-card-form.login-hero-form {
     max-width: 420px;
-    padding: 0;
+    padding: 26px 22px;
+    background: #FFFFFF;
+    border: 1px solid #DDE4EE;
+    border-top: 3px solid #00776D;
+    border-radius: 12px;
+    box-shadow: 0 8px 24px rgba(11, 20, 55, 0.06);
+  }
+  .login-hero-wave {
+    height: 60px;
+  }
+  .login-hero-flightpath,
+  .login-hero-plane {
+    display: none;
   }
 
   .login-unified-card {
     max-width: 440px;
     min-height: auto;
-    border-radius: 16px;
+    border-radius: 14px;
   }
   .login-card-form {
     flex: 1 1 100%;
     width: 100%;
     max-width: 100%;
-    padding: 28px 22px;
+    padding: 26px 20px;
   }
   .login-card-visual {
     display: none;
