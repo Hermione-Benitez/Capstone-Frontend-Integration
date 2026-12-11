@@ -713,7 +713,7 @@ export const PublicWebsite: React.FC = () => {
                   </div>
                   <div>
                     <div className="spx-contact-item-title">Support Hours</div>
-                    <div className="spx-contact-item-val">Monday to Saturday, 8:00 AM to 6:00 PM</div>
+                    <div className="spx-contact-item-val">Monday to Friday, 8:00 AM &ndash; 5:00 PM</div>
                   </div>
                 </div>
               </div>
@@ -943,7 +943,7 @@ export const PublicWebsite: React.FC = () => {
                     (02) 8400-4628 to 29
                   </a>
                 </li>
-                <li>Mon to Sat, 8:00 AM to 6:00 PM</li>
+                <li>Monday to Friday, 8:00 AM &ndash; 5:00 PM</li>
               </ul>
             </div>
           </div>
